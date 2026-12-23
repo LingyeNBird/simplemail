@@ -13,7 +13,19 @@ COPY api/ .
 RUN go mod tidy && go mod download
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /build/api-server .
 
-# ==================== Stage 2: 运行镜像 ====================
+# ==================== Stage 2: 前端构建 ====================
+FROM node:22-alpine AS frontend-builder
+
+WORKDIR /frontend
+RUN corepack enable && corepack prepare pnpm@12 --activate
+
+COPY frontend/package.json frontend/pnpm-lock.yaml* frontend/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile || pnpm install
+
+COPY frontend/ .
+RUN pnpm build
+
+# ==================== Stage 3: 运行镜像 ====================
 FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -32,8 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Go 二进制
 COPY --from=builder /build/api-server /usr/local/bin/api-server
 
-# 前端静态文件
-COPY frontend/ /usr/share/nginx/html/
+# 前端静态构建产物
+COPY --from=frontend-builder /frontend/dist/ /usr/share/nginx/html/
 
 # Nginx 配置
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
@@ -52,7 +64,7 @@ COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 
 # 权限 & 初始化
 RUN chmod +x /usr/local/bin/api-server /usr/local/bin/mail-receiver /entrypoint.sh \
-    && touch /etc/postfix/virtual_domains \
+    && touch /etc/postfix/virtual_domains /etc/postfix/virtual_domains_regexp \
     && postmap /etc/postfix/virtual_domains \
     && mkdir -p /var/log/supervisor
 

@@ -1,0 +1,943 @@
+import * as React from 'react'
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  CloudOff,
+  Copy,
+  Globe,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Power,
+  RefreshCw,
+  Server,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { useAuth } from '@/context/auth-context'
+import { api } from '@/lib/api'
+import { copyToClipboard, formatRelativeTime } from '@/lib/utils'
+import type { Domain } from '@/types/api'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { PageHeader } from '@/components/layout/page-header'
+import { PageShell } from '@/components/layout/page-shell'
+import { SearchInput } from '@/components/search-input'
+import { StatCard } from '@/components/stat-card'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
+import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { AddDomainDialog } from '@/features/domains/components/add-domain-dialog'
+
+type StatusFilter = 'all' | 'active' | 'pending' | 'disabled'
+
+export function DomainsPage() {
+  const { account, publicSettings } = useAuth()
+  const isAdmin = Boolean(account?.is_admin)
+
+  const [domains, setDomains] = React.useState<Domain[]>([])
+  const [loading, setLoading] = React.useState(true)
+  const [activeView, setActiveView] = React.useState<'domains' | 'hostnames'>('domains')
+  const [search, setSearch] = React.useState('')
+  const [hostnameSearch, setHostnameSearch] = React.useState('')
+  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all')
+  const [hostnameFilter, setHostnameFilter] = React.useState<string | null>(null)
+  const [hostPopoverOpen, setHostPopoverOpen] = React.useState(false)
+  const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set())
+
+  const [addOpen, setAddOpen] = React.useState(false)
+  const [editHostTarget, setEditHostTarget] = React.useState<Domain | null>(null)
+  const [editHostValue, setEditHostValue] = React.useState('')
+  const [savingHost, setSavingHost] = React.useState(false)
+
+  const [confirmAction, setConfirmAction] = React.useState<{
+    title: string
+    description: string
+    destructive?: boolean
+    onConfirm: () => Promise<void>
+  } | null>(null)
+
+  const loadDomains = React.useCallback(async () => {
+    try {
+      const list = await api.listDomains()
+      setDomains(list)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '加载域名列表失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    loadDomains()
+  }, [loadDomains])
+
+  // Auto-poll pending domains every 8s
+  const pendingIds = React.useMemo(
+    () => domains.filter((d) => d.status === 'pending').map((d) => d.id),
+    [domains]
+  )
+
+  React.useEffect(() => {
+    if (pendingIds.length === 0) return
+    const timer = setInterval(async () => {
+      let changed = false
+      for (const id of pendingIds) {
+        try {
+          const st = await api.getDomainStatus(id)
+          if (st.status === 'active') {
+            toast.success(`域名 ${st.domain} MX 验证通过，已自动激活`)
+            changed = true
+          }
+        } catch {}
+      }
+      if (changed) loadDomains()
+    }, 8000)
+    return () => clearInterval(timer)
+  }, [pendingIds, loadDomains])
+
+  const knownHostnames = React.useMemo(
+    () => Array.from(new Set(domains.map((d) => d.hostname).filter(Boolean))),
+    [domains]
+  )
+
+  const hostnameStats = React.useMemo(() => {
+    const map = new Map<string, { total: number; active: number }>()
+    for (const d of domains) {
+      if (!d.hostname) continue
+      const prev = map.get(d.hostname) || { total: 0, active: 0 }
+      prev.total++
+      if (d.is_active && d.status !== 'pending') prev.active++
+      map.set(d.hostname, prev)
+    }
+    return Array.from(map.entries())
+      .map(([hostname, stat]) => ({ hostname, count: stat.total, activeCount: stat.active }))
+      .sort((a, b) => b.count - a.count || a.hostname.localeCompare(b.hostname))
+  }, [domains])
+
+  const filteredHostnames = React.useMemo(() => {
+    const q = hostnameSearch.trim().toLowerCase()
+    if (!q) return hostnameStats
+    return hostnameStats.filter((h) => h.hostname.toLowerCase().includes(q))
+  }, [hostnameStats, hostnameSearch])
+
+  const counts = React.useMemo(() => {
+    const active = domains.filter((d) => d.is_active && d.status !== 'pending').length
+    const pending = domains.filter((d) => d.status === 'pending').length
+    const disabled = domains.filter((d) => !d.is_active && d.status !== 'pending').length
+    return { active, pending, disabled, hostnames: knownHostnames.length }
+  }, [domains, knownHostnames])
+
+  const filteredDomains = React.useMemo(() => {
+    let list = domains
+    if (statusFilter === 'active') list = list.filter((d) => d.is_active && d.status !== 'pending')
+    if (statusFilter === 'pending') list = list.filter((d) => d.status === 'pending')
+    if (statusFilter === 'disabled') list = list.filter((d) => !d.is_active && d.status !== 'pending')
+    if (hostnameFilter) list = list.filter((d) => d.hostname === hostnameFilter)
+
+    const q = search.trim()
+    if (q) {
+      try {
+        const re = new RegExp(q, 'i')
+        list = list.filter((d) => re.test(d.domain) || re.test(d.hostname || ''))
+      } catch {
+        const low = q.toLowerCase()
+        list = list.filter(
+          (d) => d.domain.toLowerCase().includes(low) || (d.hostname || '').toLowerCase().includes(low)
+        )
+      }
+    }
+    return list
+  }, [domains, statusFilter, hostnameFilter, search])
+
+  const allVisibleSelected =
+    filteredDomains.length > 0 && filteredDomains.every((d) => selectedIds.has(d.id))
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(filteredDomains.map((d) => d.id)))
+    }
+  }
+
+  const toggleOne = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const handleToggleActive = async (d: Domain, active: boolean) => {
+    try {
+      await api.admin.toggleDomain(d.id, active)
+      setDomains((prev) =>
+        prev.map((item) =>
+          item.id === d.id
+            ? { ...item, is_active: active, status: active ? 'active' : 'disabled' }
+            : item
+        )
+      )
+      toast.success(`已${active ? '启用' : '停用'} ${d.domain}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '切换状态失败')
+    }
+  }
+
+  const handleSaveHostname = async () => {
+    if (!editHostTarget || !editHostValue.trim()) return
+    setSavingHost(true)
+    try {
+      await api.admin.updateDomainHostname(editHostTarget.id, editHostValue.trim())
+      setDomains((prev) =>
+        prev.map((d) =>
+          d.id === editHostTarget.id ? { ...d, hostname: editHostValue.trim() } : d
+        )
+      )
+      toast.success('MX 目标主机名已更新')
+      setEditHostTarget(null)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '更新主机名失败')
+    } finally {
+      setSavingHost(false)
+    }
+  }
+
+  const selectedArray = Array.from(selectedIds)
+  const smtpIp = publicSettings.smtp_server_ip || '<服务器公网 IP>'
+
+  return (
+    <PageShell>
+      <PageHeader
+        title='域名池与接入'
+        description='查看可用收件域名、实时 MX 验证进度，以及管理域名池与 Cloudflare 解析。'
+        actions={
+          <div className='flex flex-wrap items-center gap-2'>
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant='outline' size='sm'>
+                <BookOpen className='size-4' />
+                DNS 配置指南
+              </Button>
+            </SheetTrigger>
+            <SheetContent className='overflow-y-auto sm:max-w-lg'>
+              <SheetHeader>
+                <SheetTitle>自定义域名 DNS 配置指南</SheetTitle>
+                <SheetDescription>
+                  将域名 MX 记录指向本服务器后，后台每 30 秒自动验证并激活。
+                </SheetDescription>
+              </SheetHeader>
+              <div className='space-y-5 px-5 pb-6'>
+                {[
+                  {
+                    step: '1',
+                    title: '准备域名并进入 DNS 控制台',
+                    desc: '可使用任意注册商或 Cloudflare 托管的根域名或子域名（例如 mail.yourdomain.com）。',
+                  },
+                  {
+                    step: '2',
+                    title: '添加 MX / A / SPF 记录',
+                    desc: '在 DNS 管理后台添加以下记录（点击右侧图标一键复制）：',
+                  },
+                  {
+                    step: '3',
+                    title: '提交域名并等待自动激活',
+                    desc: '点击「添加域名」提交后，若 DNS 已生效将立即激活；否则进入待验证队列由后台自动轮询。',
+                  },
+                ].map((s) => (
+                  <div key={s.step} className='flex gap-3'>
+                    <div className='bg-primary text-primary-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold'>
+                      {s.step}
+                    </div>
+                    <div className='space-y-2 flex-1 min-w-0'>
+                      <div className='text-sm font-medium'>{s.title}</div>
+                      <p className='text-xs leading-relaxed text-muted-foreground'>{s.desc}</p>
+                      {s.step === '2' && (
+                        <div className='rounded-lg border divide-y text-xs font-mono'>
+                          {[
+                            { type: 'MX', host: '@', val: 'mail.yourdomain.com', prio: '10' },
+                            { type: 'A', host: 'mail.yourdomain.com', val: smtpIp, prio: '—' },
+                            { type: 'TXT', host: '@', val: `v=spf1 ip4:${smtpIp} ~all`, prio: '—' },
+                          ].map((r, i) => (
+                            <div key={i} className='flex items-center justify-between gap-2 px-3 py-2'>
+                              <div className='min-w-0 space-y-0.5'>
+                                <div className='flex items-center gap-1.5'>
+                                  <Badge variant='secondary' className='font-mono text-[10px]'>
+                                    {r.type}
+                                  </Badge>
+                                  <span className='text-muted-foreground'>{r.host}</span>
+                                  {r.prio !== '—' && (
+                                    <span className='text-[10px] text-muted-foreground'>优先级 {r.prio}</span>
+                                  )}
+                                </div>
+                                <div className='truncate text-foreground'>{r.val}</div>
+                              </div>
+                              <Button
+                                size='icon-sm'
+                                variant='ghost'
+                                onClick={async () => {
+                                  if (await copyToClipboard(r.val)) toast.success('已复制记录内容')
+                                }}
+                              >
+                                <Copy className='size-3.5' />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </SheetContent>
+          </Sheet>
+
+          <Button size='sm' onClick={() => setAddOpen(true)}>
+            <Plus className='size-4' />
+            添加域名
+          </Button>
+          </div>
+        }
+      />
+
+      {/* KPI Cards (shared StatCard for visual consistency with Overview) */}
+      <div className='grid grid-cols-2 gap-3.5 sm:grid-cols-4'>
+        <StatCard
+          label='已启用域名'
+          value={counts.active}
+          icon={CheckCircle2}
+          tone='success'
+          onClick={() => {
+            setActiveView('domains')
+            setStatusFilter('active')
+          }}
+        />
+        <StatCard
+          label='待 MX 验证'
+          value={counts.pending}
+          icon={RefreshCw}
+          tone={counts.pending > 0 ? 'warning' : 'neutral'}
+          onClick={() => {
+            setActiveView('domains')
+            setStatusFilter('pending')
+          }}
+        />
+        <StatCard
+          label='已停用域名'
+          value={counts.disabled}
+          icon={Power}
+          tone='neutral'
+          onClick={() => {
+            setActiveView('domains')
+            setStatusFilter('disabled')
+          }}
+        />
+        <StatCard
+          label='MX 目标主机'
+          value={counts.hostnames}
+          icon={Server}
+          tone='info'
+          onClick={() => setActiveView('hostnames')}
+        />
+      </div>
+
+      {/* Peer-Tab Data Card: Domains Table OR Hostnames Table (zero vertical stacking of unbounded lists) */}
+      <Card className='gap-0 py-0 overflow-hidden'>
+        {/* Peer View Switcher Header */}
+        <div className='flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5'>
+          <div className='bg-muted/60 inline-flex items-center rounded-lg p-0.5'>
+            <button
+              type='button'
+              onClick={() => setActiveView('domains')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeView === 'domains'
+                  ? 'bg-background text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Globe className='size-3.5' />
+              域名列表
+              <span className='text-[11px] opacity-70 tabular-nums'>({domains.length})</span>
+            </button>
+            <button
+              type='button'
+              onClick={() => setActiveView('hostnames')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeView === 'hostnames'
+                  ? 'bg-background text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Server className='size-3.5' />
+              主机名列表
+              <span className='text-[11px] opacity-70 tabular-nums'>({hostnameStats.length})</span>
+            </button>
+          </div>
+
+          <Button size='sm' variant='outline' className='h-8 text-xs' onClick={loadDomains}>
+            <RefreshCw className='size-3.5' />
+            刷新
+          </Button>
+        </div>
+
+        {activeView === 'domains' ? (
+          <>
+            {/* Single-row Domains Toolbar with Searchable Faceted MX Hostname Popover */}
+            <div className='flex flex-wrap items-center gap-2 border-b p-4'>
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder='搜索域名或支持正则...'
+                className='w-full sm:w-60'
+              />
+
+              <div className='bg-muted/60 inline-flex items-center rounded-md p-0.5'>
+                {(
+                  [
+                    { id: 'all', label: `全部 ${domains.length}` },
+                    { id: 'active', label: `启用 ${counts.active}` },
+                    { id: 'pending', label: `待验证 ${counts.pending}` },
+                    { id: 'disabled', label: `停用 ${counts.disabled}` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type='button'
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                      statusFilter === tab.id
+                        ? 'bg-background text-foreground shadow-2xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Scalable Searchable Faceted Filter Popover for MX Hostname (works cleanly for 3, 20, or 200+ hostnames) */}
+              {hostnameStats.length > 0 && (
+                <div className='inline-flex items-center gap-1'>
+                  <Popover open={hostPopoverOpen} onOpenChange={setHostPopoverOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant={hostnameFilter ? 'secondary' : 'outline'}
+                        className='h-8 gap-1.5 px-2.5 text-xs font-normal'
+                      >
+                        <Server className='size-3.5 text-muted-foreground' />
+                        <span>MX 主机名</span>
+                        {hostnameFilter && (
+                          <>
+                            <span className='bg-border h-3.5 w-px' />
+                            <span className='max-w-[140px] truncate font-mono text-[11px] font-medium'>
+                              {hostnameFilter}
+                            </span>
+                          </>
+                        )}
+                        <ChevronDown className='size-3.5 opacity-60' />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align='start' className='w-72 p-0'>
+                      <Command>
+                        <CommandInput placeholder='搜索 MX 主机名...' className='h-9 text-xs' />
+                        <CommandList className='max-h-64'>
+                          <CommandEmpty>未找到匹配的主机名</CommandEmpty>
+                          <CommandGroup>
+                            {hostnameStats.map((item) => {
+                              const selected = hostnameFilter === item.hostname
+                              return (
+                                <CommandItem
+                                  key={item.hostname}
+                                  value={item.hostname}
+                                  onSelect={() => {
+                                    setHostnameFilter(selected ? null : item.hostname)
+                                    setHostPopoverOpen(false)
+                                  }}
+                                  className='flex items-center justify-between gap-2 text-xs'
+                                >
+                                  <div className='flex min-w-0 items-center gap-2'>
+                                    <Check
+                                      className={`size-3.5 shrink-0 ${
+                                        selected ? 'opacity-100 text-primary' : 'opacity-0'
+                                      }`}
+                                    />
+                                    <span className='truncate font-mono'>{item.hostname}</span>
+                                  </div>
+                                  <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                                    {item.count}
+                                  </span>
+                                </CommandItem>
+                              )
+                            })}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+
+                  {hostnameFilter && (
+                    <Button
+                      type='button'
+                      size='icon-sm'
+                      variant='ghost'
+                      className='size-8 text-muted-foreground hover:text-foreground'
+                      onClick={() => setHostnameFilter(null)}
+                      title='清除主机名筛选'
+                    >
+                      <X className='size-3.5' />
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+
+        {/* Admin Bulk Action Bar */}
+        {isAdmin && selectedArray.length > 0 && (
+          <div className='bg-muted/60 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2'>
+            <div className='text-xs font-medium'>
+              已选择 <span className='font-semibold text-foreground'>{selectedArray.length}</span> 个域名
+            </div>
+            <div className='flex flex-wrap items-center gap-1.5'>
+              <Button
+                size='sm'
+                variant='outline'
+                className='h-7 text-xs'
+                onClick={async () => {
+                  await api.admin.batchToggle(selectedArray, true)
+                  toast.success(`已批量启用 ${selectedArray.length} 个域名`)
+                  setSelectedIds(new Set())
+                  loadDomains()
+                }}
+              >
+                <CheckCircle2 className='size-3.5 text-emerald-600' />
+                批量启用
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                className='h-7 text-xs'
+                onClick={async () => {
+                  await api.admin.batchToggle(selectedArray, false)
+                  toast.success(`已批量停用 ${selectedArray.length} 个域名`)
+                  setSelectedIds(new Set())
+                  loadDomains()
+                }}
+              >
+                批量停用
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                className='text-destructive hover:bg-destructive/10 hover:text-destructive h-7 text-xs'
+                onClick={() =>
+                  setConfirmAction({
+                    title: `批量删除 ${selectedArray.length} 个域名？`,
+                    description: '各域名下的所有临时邮箱及邮件将被永久删除，此操作不可撤销。',
+                    destructive: true,
+                    onConfirm: async () => {
+                      await api.admin.batchDelete(selectedArray)
+                      toast.success(`已删除 ${selectedArray.length} 个域名`)
+                      setSelectedIds(new Set())
+                      loadDomains()
+                    },
+                  })
+                }
+              >
+                <Trash2 className='size-3.5' />
+                批量删除
+              </Button>
+              <Button
+                size='sm'
+                variant='destructive'
+                className='h-7 text-xs'
+                onClick={() =>
+                  setConfirmAction({
+                    title: `批量 CF 删除 ${selectedArray.length} 个域名？`,
+                    description:
+                      '将同时删除 Cloudflare 上的 MX DNS 记录与本地域名及其所有邮箱，此操作不可撤销。',
+                    destructive: true,
+                    onConfirm: async () => {
+                      const res = await api.admin.batchCFDelete(selectedArray)
+                      const okCount = (res.results || []).filter((r) => r.status === 'success').length
+                      toast.success(`CF 批量删除完成：成功 ${okCount}/${selectedArray.length}`)
+                      setSelectedIds(new Set())
+                      loadDomains()
+                    },
+                  })
+                }
+              >
+                <CloudOff className='size-3.5' />
+                批量 CF 删除
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <CardContent className='p-0'>
+          <Table>
+            <TableHeader>
+              <TableRow className='hover:bg-transparent'>
+                {isAdmin && (
+                  <TableHead className='w-10 pl-4'>
+                    <Checkbox
+                      checked={allVisibleSelected}
+                      onCheckedChange={toggleSelectAll}
+                      aria-label='全选域名'
+                    />
+                  </TableHead>
+                )}
+                <TableHead>域名</TableHead>
+                <TableHead>MX 目标主机名</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead className='hidden md:table-cell'>上次 MX 检测</TableHead>
+                {isAdmin && <TableHead className='text-right pr-4'>管理操作</TableHead>}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loading ? (
+                <TableRow>
+                  <TableCell colSpan={isAdmin ? 6 : 4} className='py-12 text-center'>
+                    <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+                  </TableCell>
+                </TableRow>
+              ) : filteredDomains.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={isAdmin ? 6 : 4} className='py-12 text-center text-sm text-muted-foreground'>
+                    暂无符合条件的域名
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredDomains.map((d) => (
+                  <TableRow key={d.id} data-state={selectedIds.has(d.id) ? 'selected' : undefined}>
+                    {isAdmin && (
+                      <TableCell className='pl-4'>
+                        <Checkbox
+                          checked={selectedIds.has(d.id)}
+                          onCheckedChange={() => toggleOne(d.id)}
+                          aria-label={`选择 ${d.domain}`}
+                        />
+                      </TableCell>
+                    )}
+                    <TableCell>
+                      <div className='flex items-center gap-2'>
+                        <Globe className='size-3.5 shrink-0 text-muted-foreground' />
+                        <span className='font-mono text-sm font-medium'>{d.domain}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className='inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground'>
+                        <Server className='size-3 opacity-60' />
+                        {d.hostname || '—'}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      {d.status === 'pending' ? (
+                        <Badge variant='warning'>
+                          <Loader2 className='size-3 animate-spin' />
+                          待 MX 验证
+                        </Badge>
+                      ) : d.is_active ? (
+                        <Badge variant='success'>● 已启用</Badge>
+                      ) : (
+                        <Badge variant='secondary'>○ 已停用</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className='hidden text-xs text-muted-foreground md:table-cell'>
+                      {d.mx_checked_at ? formatRelativeTime(d.mx_checked_at) : '待首次检测'}
+                    </TableCell>
+                    {isAdmin && (
+                      <TableCell className='pr-4 text-right'>
+                        <div className='inline-flex items-center justify-end gap-2'>
+                          {d.status !== 'pending' && (
+                            <Switch
+                              checked={d.is_active}
+                              onCheckedChange={(checked) => handleToggleActive(d, checked)}
+                              aria-label={`切换 ${d.domain} 启用状态`}
+                            />
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button size='icon-sm' variant='ghost'>
+                                <MoreHorizontal className='size-4' />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align='end' className='w-44'>
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setEditHostTarget(d)
+                                  setEditHostValue(d.hostname || '')
+                                }}
+                              >
+                                <Pencil className='size-3.5' />
+                                修改目标主机名
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant='destructive'
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `删除域名 ${d.domain}？`,
+                                    description: '该域名下的所有临时邮箱及邮件将被永久删除。',
+                                    destructive: true,
+                                    onConfirm: async () => {
+                                      await api.admin.deleteDomain(d.id)
+                                      toast.success(`已删除域名 ${d.domain}`)
+                                      loadDomains()
+                                    },
+                                  })
+                                }
+                              >
+                                <Trash2 className='size-3.5' />
+                                仅本地删除
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                variant='destructive'
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `同步删除 ${d.domain} 及 CF 记录？`,
+                                    description:
+                                      '将调用 Cloudflare API 删除对应 MX 记录，并移除本地域名及所有邮件。',
+                                    destructive: true,
+                                    onConfirm: async () => {
+                                      await api.admin.cfDelete(d.id)
+                                      toast.success(`已删除 ${d.domain} 及 Cloudflare MX 记录`)
+                                      loadDomains()
+                                    },
+                                  })
+                                }
+                              >
+                                <CloudOff className='size-3.5' />
+                                删除并清理 CF 记录
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+            </Table>
+          </CardContent>
+          </>
+        ) : (
+          <>
+            {/* Peer Hostnames View — scales smoothly for 20, 200, or 2000+ MX hostnames */}
+            <div className='flex flex-wrap items-center justify-between gap-2 border-b p-4'>
+              <SearchInput
+                value={hostnameSearch}
+                onChange={setHostnameSearch}
+                placeholder='搜索 MX 目标主机名...'
+                className='w-full sm:w-72'
+              />
+              <span className='text-xs text-muted-foreground'>
+                共 {filteredHostnames.length} 个已去重主机名
+              </span>
+            </div>
+
+            <CardContent className='p-0'>
+              <Table>
+                <TableHeader>
+                  <TableRow className='hover:bg-transparent'>
+                    <TableHead className='pl-4'>MX 目标主机名</TableHead>
+                    <TableHead>关联域名</TableHead>
+                    <TableHead>启用中</TableHead>
+                    <TableHead className='pr-4 text-right'>操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {loading ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className='py-12 text-center'>
+                        <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+                      </TableCell>
+                    </TableRow>
+                  ) : filteredHostnames.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className='py-12 text-center text-sm text-muted-foreground'>
+                        暂无匹配的主机名
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredHostnames.map((item) => (
+                      <TableRow key={item.hostname}>
+                        <TableCell className='pl-4'>
+                          <div className='flex items-center gap-2'>
+                            <Server className='size-3.5 shrink-0 text-muted-foreground' />
+                            <span className='font-mono text-sm font-medium'>{item.hostname}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className='text-xs tabular-nums text-muted-foreground'>
+                          {item.count} 个域名
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={item.activeCount > 0 ? 'success' : 'secondary'}>
+                            {item.activeCount} / {item.count}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className='pr-4 text-right'>
+                          <div className='inline-flex items-center gap-1.5'>
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              className='h-7 px-2.5 text-xs'
+                              onClick={() => {
+                                setHostnameFilter(item.hostname)
+                                setActiveView('domains')
+                              }}
+                            >
+                              查看域名
+                            </Button>
+                            <Button
+                              size='icon-sm'
+                              variant='ghost'
+                              className='size-7'
+                              onClick={async () => {
+                                if (await copyToClipboard(item.hostname)) {
+                                  toast.success(`已复制主机名：${item.hostname}`)
+                                }
+                              }}
+                              title='复制主机名'
+                            >
+                              <Copy className='size-3.5' />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </>
+        )}
+      </Card>
+
+      <AddDomainDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        isAdmin={isAdmin}
+        smtpIp={publicSettings.smtp_server_ip}
+        knownHostnames={knownHostnames}
+        onSuccess={loadDomains}
+      />
+
+      {/* Edit Hostname Dialog */}
+      <Dialog open={Boolean(editHostTarget)} onOpenChange={(o) => !o && setEditHostTarget(null)}>
+        <DialogContent className='sm:max-w-md'>
+          <DialogHeader>
+            <DialogTitle>修改 MX 目标主机名</DialogTitle>
+            <DialogDescription>
+              更新 <span className='font-mono text-foreground'>{editHostTarget?.domain}</span> 的 MX 目标记录值。
+            </DialogDescription>
+          </DialogHeader>
+          <div className='space-y-2'>
+            <Label htmlFor='edit-hostname'>目标主机名 (hostname)</Label>
+            <Input
+              id='edit-hostname'
+              value={editHostValue}
+              onChange={(e) => setEditHostValue(e.target.value)}
+              placeholder='mx1.example.com'
+              className='font-mono text-sm'
+            />
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setEditHostTarget(null)}>
+              取消
+            </Button>
+            <Button onClick={handleSaveHostname} disabled={savingHost || !editHostValue.trim()}>
+              {savingHost && <Loader2 className='size-4 animate-spin' />}
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Generic Confirm Dialog */}
+      <AlertDialog open={Boolean(confirmAction)} onOpenChange={(o) => !o && setConfirmAction(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmAction?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{confirmAction?.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className={
+                confirmAction?.destructive
+                  ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
+                  : undefined
+              }
+              onClick={async () => {
+                if (!confirmAction) return
+                try {
+                  await confirmAction.onConfirm()
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : '操作失败')
+                } finally {
+                  setConfirmAction(null)
+                }
+              }}
+            >
+              确认执行
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </PageShell>
+  )
+}
