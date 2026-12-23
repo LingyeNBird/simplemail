@@ -8,6 +8,7 @@ export type CacheTag =
   | 'settings'
   | 'retained'
   | 'emails'
+  | 'starred'
 
 interface CacheEntry<T> {
   value: T

@@ -225,6 +225,7 @@ type RetainedMail struct {
 	BodyHTML         string    `json:"body_html"`
 	RawMessage       string    `json:"raw_message,omitempty"`
 	SizeBytes        int       `json:"size_bytes"`
+	IsStarred        bool      `json:"is_starred"`
 	ReceivedAt       time.Time `json:"received_at"`
 }
 
@@ -234,5 +235,27 @@ type RetainedMailSummary struct {
 	Sender           string    `json:"sender"`
 	Subject          string    `json:"subject"`
 	SizeBytes        int       `json:"size_bytes"`
+	IsStarred        bool      `json:"is_starred"`
 	ReceivedAt       time.Time `json:"received_at"`
+}
+
+type StarredEmailSummary struct {
+	ID             uuid.UUID `json:"id"`
+	SourceType     string    `json:"source_type"` // "mailbox" | "retained"
+	MailboxID      string    `json:"mailbox_id,omitempty"`
+	MailboxAddress string    `json:"mailbox_address"`
+	MailboxRemark  string    `json:"mailbox_remark,omitempty"`
+	MailboxDeleted bool      `json:"mailbox_deleted"`
+	Sender         string    `json:"sender"`
+	Subject        string    `json:"subject"`
+	SizeBytes      int       `json:"size_bytes"`
+	ReceivedAt     time.Time `json:"received_at"`
+	StarredAt      time.Time `json:"starred_at"`
+}
+
+type StarredEmail struct {
+	StarredEmailSummary
+	BodyText   string `json:"body_text"`
+	BodyHTML   string `json:"body_html"`
+	RawMessage string `json:"raw_message,omitempty"`
 }

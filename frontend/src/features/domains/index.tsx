@@ -516,59 +516,66 @@ export function DomainsPage() {
       {/* Peer-Tab Data Card: Domains Table OR Hostnames Table (zero vertical stacking of unbounded lists) */}
       <Card className='gap-0 py-0 overflow-hidden'>
         {/* Peer View Switcher Header */}
-        <div className='flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5'>
-          <div className='bg-muted/60 inline-flex items-center rounded-lg p-0.5'>
+        <div className='flex items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4'>
+          <div className='bg-muted/60 inline-flex max-w-full items-center overflow-x-auto rounded-lg p-0.5'>
             <button
               type='button'
               onClick={() => setActiveView('domains')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors sm:gap-1.5 sm:px-3 ${
                 activeView === 'domains'
                   ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              <Globe className='size-3.5' />
+              <Globe className='hidden size-3.5 sm:inline' />
               域名列表
               <span className='text-[11px] opacity-70 tabular-nums'>({domains.length})</span>
             </button>
             <button
               type='button'
               onClick={() => setActiveView('hostnames')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors sm:gap-1.5 sm:px-3 ${
                 activeView === 'hostnames'
                   ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              <Server className='size-3.5' />
-              主机名列表
+              <Server className='hidden size-3.5 sm:inline' />
+              主机名
+              <span className='hidden sm:inline'>列表</span>
               <span className='text-[11px] opacity-70 tabular-nums'>({hostnameStats.length})</span>
             </button>
             {isAdmin && (
               <button
                 type='button'
                 onClick={() => setActiveView('groups')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors sm:gap-1.5 sm:px-3 ${
                   activeView === 'groups'
                     ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Layers className='size-3.5' />
+                <Layers className='hidden size-3.5 sm:inline' />
                 域名分组
                 <span className='text-[11px] opacity-70 tabular-nums'>({groups.length})</span>
               </button>
             )}
           </div>
 
-          <Button size='sm' variant='outline' className='h-8 text-xs' onClick={() => loadDomains(true)}>
+          <Button
+            size='sm'
+            variant='outline'
+            className='h-8 shrink-0 px-2 text-xs sm:px-2.5'
+            onClick={() => loadDomains(true)}
+            aria-label='刷新'
+          >
             <RefreshCw className='size-3.5' />
-            刷新
+            <span className='hidden sm:inline'>刷新</span>
           </Button>
         </div>
 
         {activeView === 'domains' ? (
-          <>
+          <div key='view-domains' className='animate-in fade-in-0 duration-150 motion-reduce:animate-none'>
             {/* Single-row Domains Toolbar with Searchable Faceted MX Hostname Popover */}
             <div className='flex flex-wrap items-center gap-2 border-b p-4'>
               <SearchInput
@@ -763,6 +770,169 @@ export function DomainsPage() {
         )}
 
         <CardContent className='p-0'>
+          {/* Mobile Domain Card List (< md) */}
+          <div className='divide-y md:hidden'>
+            {loading ? (
+              <div className='py-12 text-center'>
+                <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+              </div>
+            ) : filteredDomains.length === 0 ? (
+              <div className='py-12 text-center text-sm text-muted-foreground'>暂无符合条件的域名</div>
+            ) : (
+              filteredDomains.map((d) => {
+                const dGroupIds = d.group_ids || []
+                return (
+                  <div key={d.id} className='space-y-2 p-3.5'>
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='flex min-w-0 items-center gap-2'>
+                        {isAdmin && (
+                          <Checkbox
+                            checked={selectedIds.has(d.id)}
+                            onCheckedChange={() => toggleOne(d.id)}
+                            aria-label={`选择 ${d.domain}`}
+                          />
+                        )}
+                        <div className='min-w-0'>
+                          <div className='flex items-center gap-1.5'>
+                            <span className='truncate font-mono text-sm font-medium'>{d.domain}</span>
+                            {!isAdmin && d.owner_account_id && d.owner_account_id === account?.id && (
+                              <Badge variant='secondary' className='gap-1 text-[10px]'>
+                                <Lock className='size-2.5' />
+                                私有
+                              </Badge>
+                            )}
+                          </div>
+                          <div className='mt-0.5 flex items-center gap-1 truncate font-mono text-[11px] text-muted-foreground'>
+                            <Server className='size-3 shrink-0 opacity-60' />
+                            <span className='truncate'>{d.hostname || '—'}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {isAdmin && (
+                        <div className='flex shrink-0 items-center gap-1.5'>
+                          {d.status !== 'pending' && (
+                            <Switch
+                              checked={d.is_active}
+                              onCheckedChange={(checked) => handleToggleActive(d, checked)}
+                              aria-label={`切换 ${d.domain} 启用状态`}
+                            />
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button size='icon-sm' variant='ghost' className='size-7'>
+                                <MoreHorizontal className='size-4' />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align='end' className='w-44'>
+                              <DropdownMenuItem
+                                disabled={isReadOnlyKey}
+                                onClick={() => {
+                                  setEditGroupsDomain(d)
+                                  setEditDomainGroupIds([...(d.group_ids || [])])
+                                }}
+                              >
+                                <Layers className='size-3.5' />
+                                编辑所属分组
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={isReadOnlyKey}
+                                onClick={() => {
+                                  setEditHostTarget(d)
+                                  setEditHostValue(d.hostname || '')
+                                }}
+                              >
+                                <Pencil className='size-3.5' />
+                                修改目标主机名
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant='destructive'
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `删除域名 ${d.domain}？`,
+                                    description: '该域名下的所有临时邮箱及邮件将被永久删除。',
+                                    destructive: true,
+                                    onConfirm: async () => {
+                                      await api.admin.deleteDomain(d.id)
+                                      toast.success(`已删除域名 ${d.domain}`)
+                                      loadDomains()
+                                    },
+                                  })
+                                }
+                              >
+                                <Trash2 className='size-3.5' />
+                                仅本地删除
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                variant='destructive'
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `同步删除 ${d.domain} 及 CF 记录？`,
+                                    description:
+                                      '将调用 Cloudflare API 删除对应 MX 记录，并移除本地域名及所有邮件。',
+                                    destructive: true,
+                                    onConfirm: async () => {
+                                      await api.admin.cfDelete(d.id)
+                                      toast.success(`已删除 ${d.domain} 及 Cloudflare MX 记录`)
+                                      loadDomains()
+                                    },
+                                  })
+                                }
+                              >
+                                <CloudOff className='size-3.5' />
+                                删除并清理 CF 记录
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className='flex flex-wrap items-center gap-1.5'>
+                      {d.status === 'pending' ? (
+                        <Badge variant='warning' className='text-[10px]'>
+                          <Loader2 className='size-2.5 animate-spin' />
+                          待 MX 验证
+                        </Badge>
+                      ) : d.is_active ? (
+                        <Badge variant='success' className='text-[10px]'>
+                          ● 已启用
+                        </Badge>
+                      ) : (
+                        <Badge variant='secondary' className='text-[10px]'>
+                          ○ 已停用
+                        </Badge>
+                      )}
+                      {isAdmin &&
+                        (dGroupIds.length > 0 ? (
+                          dGroupIds.map((gid) => {
+                            const g = groupMap.get(gid)
+                            return (
+                              <Badge
+                                key={gid}
+                                variant={g?.is_default ? 'info' : 'secondary'}
+                                className='text-[10px]'
+                              >
+                                {g?.name || `分组 #${gid}`}
+                              </Badge>
+                            )
+                          })
+                        ) : (
+                          <Badge variant='outline' className='gap-1 text-[10px] text-muted-foreground'>
+                            <Lock className='size-2.5' />
+                            {d.owner_account_id ? '私有（用户接入）' : '私有（未分组）'}
+                          </Badge>
+                        ))}
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          {/* Desktop Domains Table (>= md) */}
+          <div className='hidden md:block'>
           <Table>
             <TableHeader>
               <TableRow className='hover:bg-transparent'>
@@ -954,10 +1124,11 @@ export function DomainsPage() {
               )}
             </TableBody>
             </Table>
+          </div>
           </CardContent>
-          </>
+          </div>
         ) : activeView === 'hostnames' ? (
-          <>
+          <div key='view-hostnames' className='animate-in fade-in-0 duration-150 motion-reduce:animate-none'>
             {/* Peer Hostnames View — scales smoothly for 20, 200, or 2000+ MX hostnames */}
             <div className='flex flex-wrap items-center justify-between gap-2 border-b p-4'>
               <SearchInput
@@ -972,6 +1143,68 @@ export function DomainsPage() {
             </div>
 
             <CardContent className='p-0'>
+              {/* Mobile Hostname Card List (< md) */}
+              <div className='divide-y md:hidden'>
+                {loading ? (
+                  <div className='py-12 text-center'>
+                    <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+                  </div>
+                ) : filteredHostnames.length === 0 ? (
+                  <div className='py-12 text-center text-sm text-muted-foreground'>暂无匹配的主机名</div>
+                ) : (
+                  filteredHostnames.map((item) => (
+                    <div
+                      key={item.hostname}
+                      className='flex items-center justify-between gap-2 p-3.5'
+                    >
+                      <div className='min-w-0 space-y-1'>
+                        <div className='flex items-center gap-1.5 font-mono text-sm font-medium'>
+                          <Server className='size-3.5 shrink-0 text-muted-foreground' />
+                          <span className='truncate'>{item.hostname}</span>
+                        </div>
+                        <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+                          <span>{item.count} 个域名</span>
+                          <Badge
+                            variant={item.activeCount > 0 ? 'success' : 'secondary'}
+                            className='text-[10px]'
+                          >
+                            启用 {item.activeCount} / {item.count}
+                          </Badge>
+                        </div>
+                      </div>
+                      <div className='flex shrink-0 items-center gap-1'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          className='h-7 px-2 text-xs'
+                          onClick={() => {
+                            setHostnameFilter(item.hostname)
+                            setActiveView('domains')
+                          }}
+                        >
+                          查看
+                        </Button>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          className='size-7'
+                          onClick={async () => {
+                            if (await copyToClipboard(item.hostname)) {
+                              toast.success(`已复制主机名：${item.hostname}`)
+                            }
+                          }}
+                          title='复制主机名'
+                        >
+                          <Copy className='size-3.5' />
+                        </Button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop Hostnames Table (>= md) */}
+              <div className='hidden md:block'>
               <Table>
                 <TableHeader>
                   <TableRow className='hover:bg-transparent'>
@@ -1044,10 +1277,11 @@ export function DomainsPage() {
                   )}
                 </TableBody>
               </Table>
+              </div>
             </CardContent>
-          </>
+          </div>
         ) : (
-          <>
+          <div key='view-groups' className='animate-in fade-in-0 duration-150 motion-reduce:animate-none'>
             {/* Peer Domain Groups View (Admin) */}
             <div className='flex flex-wrap items-center justify-between gap-2 border-b p-4'>
               <SearchInput
@@ -1063,6 +1297,102 @@ export function DomainsPage() {
             </div>
 
             <CardContent className='p-0'>
+              {/* Mobile Domain Groups Card List (< md) */}
+              <div className='divide-y md:hidden'>
+                {loading ? (
+                  <div className='py-12 text-center'>
+                    <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+                  </div>
+                ) : filteredGroups.length === 0 ? (
+                  <div className='py-12 text-center text-sm text-muted-foreground'>暂无域名分组</div>
+                ) : (
+                  filteredGroups.map((g) => {
+                    const dIds = g.domain_ids || []
+                    const previewDomains = dIds
+                      .slice(0, 3)
+                      .map((id) => domainMap.get(id)?.domain)
+                      .filter(Boolean) as string[]
+                    return (
+                      <div key={g.id} className='space-y-2 p-3.5'>
+                        <div className='flex items-start justify-between gap-2'>
+                          <div className='min-w-0 space-y-0.5'>
+                            <div className='flex flex-wrap items-center gap-1.5'>
+                              <Layers className='size-3.5 shrink-0 text-primary' />
+                              <span className='text-sm font-medium'>{g.name}</span>
+                              {g.is_default && (
+                                <Badge variant='info' className='text-[10px]'>
+                                  默认
+                                </Badge>
+                              )}
+                              <span className='text-xs text-muted-foreground tabular-nums'>
+                                · {g.domain_count} 域
+                              </span>
+                            </div>
+                            {g.description && (
+                              <div className='text-xs text-muted-foreground'>{g.description}</div>
+                            )}
+                          </div>
+                          <div className='flex shrink-0 items-center gap-1'>
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              className='h-7 px-2 text-xs'
+                              disabled={isReadOnlyKey}
+                              onClick={() => openEditGroupDialog(g)}
+                            >
+                              <Pencil className='size-3' />
+                              编辑
+                            </Button>
+                            {!g.is_default && (
+                              <Button
+                                size='icon-sm'
+                                variant='ghost'
+                                className='text-muted-foreground hover:text-destructive size-7'
+                                disabled={isReadOnlyKey}
+                                onClick={() =>
+                                  setConfirmAction({
+                                    title: `删除分组「${g.name}」？`,
+                                    description: '仅删除分组本身与关联关系，分组内的域名不会被删除。',
+                                    destructive: true,
+                                    onConfirm: async () => {
+                                      await api.admin.deleteDomainGroup(g.id)
+                                      toast.success(`已删除分组「${g.name}」`)
+                                      await loadDomains(true)
+                                    },
+                                  })
+                                }
+                              >
+                                <Trash2 className='size-3.5' />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                        <div className='flex flex-wrap items-center gap-1'>
+                          {previewDomains.length > 0 ? (
+                            <>
+                              {previewDomains.map((dom) => (
+                                <Badge key={dom} variant='secondary' className='font-mono text-[10px]'>
+                                  {dom}
+                                </Badge>
+                              ))}
+                              {dIds.length > 3 && (
+                                <Badge variant='outline' className='text-[10px]'>
+                                  +{dIds.length - 3}
+                                </Badge>
+                              )}
+                            </>
+                          ) : (
+                            <span className='text-xs text-muted-foreground'>暂无域名</span>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+
+              {/* Desktop Domain Groups Table (>= md) */}
+              <div className='hidden md:block'>
               <Table>
                 <TableHeader>
                   <TableRow className='hover:bg-transparent'>
@@ -1176,8 +1506,9 @@ export function DomainsPage() {
                   )}
                 </TableBody>
               </Table>
+              </div>
             </CardContent>
-          </>
+          </div>
         )}
       </Card>
 

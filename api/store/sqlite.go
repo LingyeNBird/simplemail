@@ -130,10 +130,30 @@ CREATE TABLE IF NOT EXISTS retained_mails (
     body_html         TEXT NOT NULL DEFAULT '',
     raw_message       TEXT NOT NULL DEFAULT '',
     size_bytes        INTEGER NOT NULL DEFAULT 0,
+    is_starred        INTEGER NOT NULL DEFAULT 0,
     received_at       DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_retained_mails_received ON retained_mails (received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_retained_mails_recipient ON retained_mails (recipient_address);
+
+CREATE TABLE IF NOT EXISTS starred_emails (
+    id              TEXT NOT NULL,
+    account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    source_type     TEXT NOT NULL DEFAULT 'mailbox',
+    mailbox_id      TEXT NOT NULL DEFAULT '',
+    mailbox_address TEXT NOT NULL DEFAULT '',
+    mailbox_remark  TEXT NOT NULL DEFAULT '',
+    sender          TEXT NOT NULL DEFAULT '',
+    subject         TEXT NOT NULL DEFAULT '',
+    body_text       TEXT NOT NULL DEFAULT '',
+    body_html       TEXT NOT NULL DEFAULT '',
+    raw_message     TEXT NOT NULL DEFAULT '',
+    size_bytes      INTEGER NOT NULL DEFAULT 0,
+    received_at     DATETIME NOT NULL DEFAULT (datetime('now')),
+    starred_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (account_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_starred_emails_account_starred ON starred_emails (account_id, starred_at DESC);
 
 CREATE TABLE IF NOT EXISTS app_settings (
     key        TEXT PRIMARY KEY,
@@ -157,6 +177,7 @@ var migrations = []string{
 	`ALTER TABLE mailboxes ADD COLUMN remark TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE mailboxes ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;`,
 	`ALTER TABLE emails ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE retained_mails ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;`,
 	`ALTER TABLE accounts ADD COLUMN remark TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE accounts ADD COLUMN expires_at DATETIME;`,
 	`ALTER TABLE accounts ADD COLUMN max_active_mailboxes INTEGER;`,
@@ -232,6 +253,9 @@ func New(ctx context.Context, dbPath string) (*Store, error) {
 	s := &Store{db: db}
 	if err := s.initRBACDefaults(ctx); err != nil {
 		return nil, fmt.Errorf("init rbac defaults: %w", err)
+	}
+	if err := s.initStarredBackfill(ctx); err != nil {
+		return nil, fmt.Errorf("init starred backfill: %w", err)
 	}
 
 	return s, nil
@@ -826,7 +850,7 @@ func (s *Store) ListRetainedMails(ctx context.Context, page, size int) ([]model.
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, recipient_address, sender, subject, size_bytes, received_at
+		`SELECT id, recipient_address, sender, subject, size_bytes, is_starred, received_at
 		 FROM retained_mails ORDER BY received_at DESC LIMIT ? OFFSET ?`,
 		size, (page-1)*size,
 	)
@@ -839,10 +863,12 @@ func (s *Store) ListRetainedMails(ctx context.Context, page, size int) ([]model.
 	for rows.Next() {
 		var mail model.RetainedMailSummary
 		var id, receivedAt string
-		if err := rows.Scan(&id, &mail.RecipientAddress, &mail.Sender, &mail.Subject, &mail.SizeBytes, &receivedAt); err != nil {
+		var isStarred int
+		if err := rows.Scan(&id, &mail.RecipientAddress, &mail.Sender, &mail.Subject, &mail.SizeBytes, &isStarred, &receivedAt); err != nil {
 			return nil, 0, err
 		}
 		mail.ID = parseUUID(id)
+		mail.IsStarred = isStarred == 1
 		mail.ReceivedAt = parseTime(receivedAt)
 		retained = append(retained, mail)
 	}
@@ -853,15 +879,17 @@ func (s *Store) ListRetainedMails(ctx context.Context, page, size int) ([]model.
 func (s *Store) GetRetainedMail(ctx context.Context, retainedMailID uuid.UUID) (*model.RetainedMail, error) {
 	var mail model.RetainedMail
 	var id, receivedAt string
+	var isStarred int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, recipient_address, sender, subject, body_text, body_html, raw_message, size_bytes, received_at
+		`SELECT id, recipient_address, sender, subject, body_text, body_html, raw_message, size_bytes, is_starred, received_at
 		 FROM retained_mails WHERE id = ?`,
 		retainedMailID.String(),
-	).Scan(&id, &mail.RecipientAddress, &mail.Sender, &mail.Subject, &mail.BodyText, &mail.BodyHTML, &mail.RawMessage, &mail.SizeBytes, &receivedAt)
+	).Scan(&id, &mail.RecipientAddress, &mail.Sender, &mail.Subject, &mail.BodyText, &mail.BodyHTML, &mail.RawMessage, &mail.SizeBytes, &isStarred, &receivedAt)
 	if err != nil {
 		return nil, err
 	}
 	mail.ID = parseUUID(id)
+	mail.IsStarred = isStarred == 1
 	mail.ReceivedAt = parseTime(receivedAt)
 	return &mail, nil
 }

@@ -68,6 +68,7 @@ func main() {
 	domainGroupH := handler.NewDomainGroupHandler(db)
 	mailboxH := handler.NewMailboxHandler(db)
 	emailH := handler.NewEmailHandler(db)
+	starredH := handler.NewStarredHandler(db)
 	retainedMailH := handler.NewRetainedMailHandler(db)
 	settingH := handler.NewSettingHandler(db, domainH, cfg.EnvFilePath)
 	registerH := handler.NewRegisterHandler(db)
@@ -112,6 +113,11 @@ func main() {
 		api.GET("/mailboxes/:id/emails/:email_id", emailH.Get)
 		api.DELETE("/mailboxes/:id/emails/:email_id", emailH.Delete)
 		api.PUT("/mailboxes/:id/emails/:email_id/star", emailH.ToggleStar)
+
+		// 收藏邮件汇总（独立归档，不随邮箱删除而丢失）
+		api.GET("/starred-emails", starredH.List)
+		api.GET("/starred-emails/:id", starredH.Get)
+		api.DELETE("/starred-emails/:id", starredH.Remove)
 		// 管理员路由
 		admin := api.Group("/admin")
 		admin.Use(middleware.AdminOnly())
@@ -151,6 +157,7 @@ func main() {
 			admin.PUT("/settings", settingH.AdminUpdate)
 			admin.GET("/retained-mails", retainedMailH.List)
 			admin.GET("/retained-mails/:id", retainedMailH.Get)
+			admin.PUT("/retained-mails/:id/star", retainedMailH.ToggleStar)
 			admin.DELETE("/retained-mails/:id", retainedMailH.Delete)
 		}
 	}

@@ -315,9 +315,9 @@ export function AccountDetailSheet({
   return (
     <>
       <Sheet open={Boolean(account)} onOpenChange={onOpenChange}>
-        <SheetContent className='flex w-full flex-col gap-0 p-0 sm:max-w-xl'>
-          <SheetHeader className='border-b px-5 py-4'>
-            <div className='flex items-center gap-2'>
+        <SheetContent className='flex w-full max-w-full flex-col gap-0 p-0 sm:max-w-xl'>
+          <SheetHeader className='border-b px-4 py-4 sm:px-5'>
+            <div className='flex flex-wrap items-center gap-2 pr-6'>
               <SheetTitle className='text-lg'>{account.username}</SheetTitle>
               {isAdmin ? (
                 <Badge variant='warning'>
@@ -336,28 +336,28 @@ export function AccountDetailSheet({
           </SheetHeader>
 
           <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col'>
-            <div className='border-b px-5 py-2.5'>
+            <div className='border-b px-4 py-2.5 sm:px-5'>
               <TabsList className='grid w-full grid-cols-4'>
-                <TabsTrigger value='basic' className='gap-1 text-xs'>
-                  <User className='size-3.5' />
+                <TabsTrigger value='basic' className='gap-1 px-1.5 text-[11px] sm:px-2.5 sm:text-xs'>
+                  <User className='hidden size-3.5 sm:inline' />
                   基本信息
                 </TabsTrigger>
-                <TabsTrigger value='domains' className='gap-1 text-xs'>
-                  <Globe className='size-3.5' />
+                <TabsTrigger value='domains' className='gap-1 px-1.5 text-[11px] sm:px-2.5 sm:text-xs'>
+                  <Globe className='hidden size-3.5 sm:inline' />
                   域名授权
                 </TabsTrigger>
-                <TabsTrigger value='quotas' className='gap-1 text-xs'>
-                  <SlidersHorizontal className='size-3.5' />
+                <TabsTrigger value='quotas' className='gap-1 px-1.5 text-[11px] sm:px-2.5 sm:text-xs'>
+                  <SlidersHorizontal className='hidden size-3.5 sm:inline' />
                   配额权限
                 </TabsTrigger>
-                <TabsTrigger value='resources' className='gap-1 text-xs'>
-                  <KeyRound className='size-3.5' />
+                <TabsTrigger value='resources' className='gap-1 px-1.5 text-[11px] sm:px-2.5 sm:text-xs'>
+                  <KeyRound className='hidden size-3.5 sm:inline' />
                   邮箱与密钥
                 </TabsTrigger>
               </TabsList>
             </div>
 
-            <div className='min-h-0 flex-1 overflow-y-auto px-5 py-4'>
+            <div className='min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5'>
               {/* Tab 1: Basic Info */}
               <TabsContent value='basic' className='mt-0 space-y-4'>
                 <div className='space-y-1.5'>

@@ -103,7 +103,10 @@ curl -sS -X DELETE "$BASE/api/mailboxes/$MB_ID" -H "$AUTH"
 | --- | --- | --- | --- |
 | \`GET\` | \`/api/mailboxes/:id/emails\` | List emails in mailbox (newest first) | \`?page=1&size=20\` |
 | \`GET\` | \`/api/mailboxes/:id/emails/:email_id\` | Read full email (\`sender\`, \`subject\`, \`body_text\`, \`body_html\`, \`raw_message\`, \`size_bytes\`, \`is_starred\`, \`received_at\`) | — |
-| \`PUT\` | \`/api/mailboxes/:id/emails/:email_id/star\` | Star or unstar an email | \`{"starred":true}\` |
+| \`PUT\` | \`/api/mailboxes/:id/emails/:email_id/star\` | Star or unstar an email (starred emails are archived independently and survive mailbox deletion/expiry) | \`{"starred":true}\` |
+| \`GET\` | \`/api/starred-emails\` | List all starred emails across mailboxes & retained mails with source mailbox metadata | \`?page=1&size=50\` |
+| \`GET\` | \`/api/starred-emails/:id\` | Read full archived starred email content | — |
+| \`DELETE\` | \`/api/starred-emails/:id\` | Remove an email from starred archive (also unstars original if still present) | — |
 | \`DELETE\` | \`/api/mailboxes/:id/emails/:email_id\` | Delete a single email | — |
 
 ### 3.5 Domains & Stats
@@ -168,6 +171,7 @@ curl -sS -X DELETE "$BASE/api/mailboxes/$MB_ID" -H "$AUTH"
 | \`PUT\` | \`/api/admin/settings\` | Update system settings (key-value string map) | \`{"mailbox_ttl_minutes":"30","registration_open":"false"}\` |
 | \`GET\` | \`/api/admin/retained-mails\` | List catch-all / retained emails sent to nonexistent or expired addresses | \`?page=1&size=20\` |
 | \`GET\` | \`/api/admin/retained-mails/:id\` | Read full retained email content & raw MIME | — |
+| \`PUT\` | \`/api/admin/retained-mails/:id/star\` | Star or unstar a retained email (syncs into \`/api/starred-emails\`) | \`{"starred":true}\` |
 | \`DELETE\` | \`/api/admin/retained-mails/:id\` | Delete a retained email | — |
 
 ---

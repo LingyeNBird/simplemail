@@ -119,6 +119,110 @@ export function ApiKeysPage() {
         </div>
 
         <CardContent className='p-0'>
+          {/* Mobile Card List (< md) */}
+          <div className='divide-y md:hidden'>
+            {loading ? (
+              <div className='py-12 text-center'>
+                <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+              </div>
+            ) : filteredKeys.length === 0 ? (
+              <div className='py-12 text-center text-sm text-muted-foreground'>
+                {keys.length === 0 ? '暂无 API 密钥' : '暂无匹配的密钥'}
+              </div>
+            ) : (
+              filteredKeys.map((k) => {
+                const isCurrent = k.key_value === apiKey || k.id === account?.current_key?.id
+                const revealed = Boolean(revealedIds[k.id])
+                const expired = Boolean(k.expires_at && new Date(k.expires_at).getTime() <= Date.now())
+                const domIds = k.allowed_domain_ids || []
+                const domNames = domIds.map((id) => domainMap.get(id) || `#${id}`)
+
+                return (
+                  <div key={k.id} className='space-y-2 p-3.5'>
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='min-w-0 space-y-1'>
+                        <div className='flex flex-wrap items-center gap-1.5'>
+                          <span className='text-sm font-medium text-foreground'>
+                            {k.name || 'API 密钥'}
+                          </span>
+                          {isCurrent && (
+                            <Badge variant='info' className='text-[10px]'>
+                              当前使用
+                            </Badge>
+                          )}
+                          <Badge
+                            variant={k.scope === 'read_only' ? 'warning' : 'secondary'}
+                            className='text-[10px]'
+                          >
+                            {k.scope === 'read_only' ? '仅只读' : '读写'}
+                          </Badge>
+                        </div>
+                        <div className='flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground'>
+                          {domIds.length > 0 ? (
+                            <Badge variant='outline' className='gap-1 text-[10px]'>
+                              <Globe className='size-2.5' />
+                              限 {domIds.length === 1 ? domNames[0] : `${domIds.length} 个域名`}
+                            </Badge>
+                          ) : (
+                            <span>全部可用域名</span>
+                          )}
+                          <span>·</span>
+                          {k.expires_at ? (
+                            <span className={expired ? 'text-destructive' : undefined}>
+                              {expired ? '已过期' : `至 ${formatDateTime(k.expires_at)}`}
+                            </span>
+                          ) : (
+                            <span>永不过期</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className='flex shrink-0 items-center gap-0.5'>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          className='size-7'
+                          onClick={() =>
+                            setRevealedIds((prev) => ({ ...prev, [k.id]: !prev[k.id] }))
+                          }
+                        >
+                          {revealed ? <EyeOff className='size-3.5' /> : <Eye className='size-3.5' />}
+                        </Button>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          className='size-7'
+                          onClick={() => copy(k.key_value, `key-${k.id}`, 'API Key 已复制')}
+                        >
+                          {copiedId === `key-${k.id}` ? (
+                            <Check className='size-3.5 text-success' />
+                          ) : (
+                            <Copy className='size-3.5' />
+                          )}
+                        </Button>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          className='text-muted-foreground hover:text-destructive size-7'
+                          disabled={isReadOnlyKey || isCurrent || keys.length <= 1}
+                          onClick={() => setRevokeTarget(k)}
+                        >
+                          <Trash2 className='size-3.5' />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <code className='bg-muted/40 block break-all rounded border px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground'>
+                      {revealed ? k.key_value : `${k.key_value.slice(0, 12)}${'•'.repeat(12)}`}
+                    </code>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          {/* Desktop Table (>= md) */}
+          <div className='hidden md:block'>
           <Table>
             <TableHeader>
               <TableRow className='hover:bg-transparent'>
@@ -254,6 +358,7 @@ export function ApiKeysPage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
 

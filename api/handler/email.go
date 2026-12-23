@@ -124,8 +124,9 @@ func (h *EmailHandler) Delete(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "email deleted"})
 }
 
-// PUT /api/mailboxes/:id/emails/:email_id/star - 收藏 / 取消收藏邮件
+// PUT /api/mailboxes/:id/emails/:email_id/star - 收藏 / 取消收藏邮件（同步写入独立收藏表，邮箱删除后不丢失）
 func (h *EmailHandler) ToggleStar(c *gin.Context) {
+	account := middleware.GetAccount(c)
 	mailboxID, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
@@ -151,6 +152,14 @@ func (h *EmailHandler) ToggleStar(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "email not found"})
 		return
+	}
+
+	if req.Starred {
+		if mb, err := h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID); err == nil {
+			_ = h.store.UpsertStarredFromEmail(c.Request.Context(), account.ID, mb, updated)
+		}
+	} else {
+		_ = h.store.DeleteStarredByID(c.Request.Context(), account.ID, emailID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"email": updated})

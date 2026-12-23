@@ -232,6 +232,129 @@ export function AdminAccountsPage() {
         </div>
 
         <CardContent className='p-0'>
+          {/* Mobile Card List (< md) */}
+          <div className='divide-y md:hidden'>
+            {loading ? (
+              <div className='py-12 text-center'>
+                <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className='py-12 text-center text-sm text-muted-foreground'>暂无匹配账户</div>
+            ) : (
+              filtered.map((acct) => {
+                const isSelf = currentActor?.id === acct.id
+                const isExpired = Boolean(
+                  acct.expires_at && new Date(acct.expires_at).getTime() < Date.now()
+                )
+                const domSummary = formatDomainSummary(acct)
+                const activeCap =
+                  acct.max_active_mailboxes !== null && acct.max_active_mailboxes !== undefined
+                    ? acct.max_active_mailboxes === 0
+                      ? '禁建'
+                      : `${acct.active_mailboxes_count ?? 0}/${acct.max_active_mailboxes}`
+                    : `${acct.active_mailboxes_count ?? 0}/∞`
+                const pinCap =
+                  acct.max_pinned_mailboxes !== null && acct.max_pinned_mailboxes !== undefined
+                    ? acct.max_pinned_mailboxes === 0
+                      ? '禁固'
+                      : `${acct.pinned_mailboxes_count ?? 0}/${acct.max_pinned_mailboxes}`
+                    : `${acct.pinned_mailboxes_count ?? 0}/∞`
+
+                return (
+                  <div
+                    key={acct.id}
+                    className='hover:bg-muted/30 flex flex-col gap-2.5 p-3.5 transition-colors'
+                    onClick={() => setEditingAccount(acct)}
+                  >
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='flex min-w-0 items-center gap-2.5'>
+                        <Avatar className='size-8 shrink-0 border'>
+                          <AvatarFallback className='bg-primary/10 text-primary text-xs font-semibold'>
+                            {acct.username.slice(0, 2).toUpperCase()}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className='min-w-0'>
+                          <div className='flex flex-wrap items-center gap-1.5 font-medium'>
+                            <span className='truncate text-sm'>{acct.username}</span>
+                            {isSelf && (
+                              <Badge variant='outline' className='text-[10px]'>
+                                当前
+                              </Badge>
+                            )}
+                            {acct.is_admin ? (
+                              <Badge variant='warning' className='text-[10px]'>
+                                管理员
+                              </Badge>
+                            ) : (
+                              <Badge variant='secondary' className='text-[10px]'>
+                                普通用户
+                              </Badge>
+                            )}
+                          </div>
+                          <div className='truncate text-xs text-muted-foreground'>
+                            {acct.remark || `创建于 ${formatDateTime(acct.created_at)}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className='flex shrink-0 items-center gap-1.5'
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Switch
+                          checked={acct.is_active !== false}
+                          disabled={isSelf}
+                          onCheckedChange={(checked) => handleToggleActive(acct, checked)}
+                          aria-label={`切换 ${acct.username} 启用状态`}
+                        />
+                        {!isSelf && (
+                          <Button
+                            size='icon-sm'
+                            variant='ghost'
+                            className='text-destructive hover:bg-destructive/10 hover:text-destructive size-7'
+                            onClick={() => setDeleteTarget(acct)}
+                            title='删除账户'
+                          >
+                            <Trash2 className='size-3.5' />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+                      <div className='flex flex-wrap items-center gap-1.5'>
+                        <Badge variant={domSummary.tone} className='text-[10px]'>
+                          {domSummary.label}
+                        </Badge>
+                        {isExpired ? (
+                          <Badge variant='destructive' className='text-[10px]'>
+                            已过期
+                          </Badge>
+                        ) : acct.is_active === false ? (
+                          <Badge variant='destructive' className='text-[10px]'>
+                            已冻结
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <div className='flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums'>
+                        <span>邮箱 {activeCap}</span>
+                        <span className='opacity-40'>·</span>
+                        <span>固定 {pinCap}</span>
+                        <span className='opacity-40'>·</span>
+                        <span className='inline-flex items-center gap-0.5'>
+                          <KeyRound className='size-3' />
+                          {acct.keys_count ?? 1}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          {/* Desktop Table (>= md) */}
+          <div className='hidden md:block'>
           <Table>
             <TableHeader>
               <TableRow className='hover:bg-transparent'>
@@ -383,6 +506,7 @@ export function AdminAccountsPage() {
               )}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
 

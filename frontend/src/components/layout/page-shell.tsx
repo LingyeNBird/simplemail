@@ -11,7 +11,7 @@ export function PageShell({ children, size = 'default', className }: PageShellPr
   return (
     <div
       className={cn(
-        'mx-auto w-full space-y-6 p-5 sm:p-6',
+        'mx-auto w-full space-y-5 p-4 sm:space-y-6 sm:p-6',
         size === 'narrow' ? 'max-w-5xl' : 'max-w-6xl',
         className
       )}

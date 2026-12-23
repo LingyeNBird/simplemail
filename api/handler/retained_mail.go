@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"tempmail/middleware"
+	"tempmail/model"
 	"tempmail/store"
 
 	"github.com/gin-gonic/gin"
@@ -73,4 +75,28 @@ func (h *RetainedMailHandler) Delete(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "retained mail deleted"})
+}
+
+// PUT /api/admin/retained-mails/:id/star - 收藏 / 取消收藏留存邮件（管理员）
+func (h *RetainedMailHandler) ToggleStar(c *gin.Context) {
+	account := middleware.GetAccount(c)
+	id, err := parseUUID(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid retained mail id"})
+		return
+	}
+
+	var req model.ToggleEmailStarReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid star payload"})
+		return
+	}
+
+	updated, err := h.store.ToggleRetainedMailStar(c.Request.Context(), account.ID, id, req.Starred)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "retained mail not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"retained_mail": updated})
 }

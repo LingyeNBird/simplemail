@@ -2,10 +2,8 @@ import * as React from 'react'
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
   Clock,
   Copy,
-  FileText,
   Inbox,
   Infinity as InfinityIcon,
   KeyRound,
@@ -34,7 +32,6 @@ import {
   copyToClipboard,
   extractVerificationCode,
   formatBytes,
-  formatDateTime,
   formatRelativeTime,
   getRemainingInfo,
 } from '@/lib/utils'
@@ -73,7 +70,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { EmailRenderer } from '@/components/email-renderer'
+import { EmailCopyMenu, EmailDetailView } from '@/components/email-detail-view'
 import { usePageActive, usePageSync } from '@/components/layout/keep-alive-pages'
 import { SearchInput } from '@/components/search-input'
 import { CreateMailboxDialog } from '@/features/workspace/components/create-mailbox-dialog'
@@ -163,6 +160,12 @@ export function WorkspacePage() {
 
   usePageSync(['domains', 'mailboxes'], () => {
     loadWorkspaceData(false)
+  })
+
+  usePageSync(['starred'], () => {
+    if (selectedMailboxId) {
+      loadEmailsForMailbox(selectedMailboxId, true, true)
+    }
   })
 
   const selectedMailbox = React.useMemo(
@@ -359,6 +362,44 @@ export function WorkspacePage() {
     setMobilePane('emails')
   }
 
+  const mobileBackTimerRef = React.useRef<number | null>(null)
+  React.useEffect(() => {
+    return () => {
+      if (mobileBackTimerRef.current) window.clearTimeout(mobileBackTimerRef.current)
+    }
+  }, [])
+
+  const handleMobileBackToMailboxes = () => {
+    setMobilePane('mailboxes')
+    if (mobileBackTimerRef.current) window.clearTimeout(mobileBackTimerRef.current)
+    mobileBackTimerRef.current = window.setTimeout(() => {
+      setSelectedEmailId(null)
+      setEmailDetail(null)
+      setSelectedMailboxId(null)
+    }, 310)
+  }
+
+  const handleMobileBackToEmails = () => {
+    setMobilePane('emails')
+    if (mobileBackTimerRef.current) window.clearTimeout(mobileBackTimerRef.current)
+    mobileBackTimerRef.current = window.setTimeout(() => {
+      setSelectedEmailId(null)
+      setEmailDetail(null)
+    }, 310)
+  }
+
+  const openMailbox = (mailboxId: string) => {
+    if (mobileBackTimerRef.current) window.clearTimeout(mobileBackTimerRef.current)
+    setSelectedMailboxId(mailboxId)
+    setMobilePane('emails')
+  }
+
+  const openEmail = (emailId: string) => {
+    if (mobileBackTimerRef.current) window.clearTimeout(mobileBackTimerRef.current)
+    setSelectedEmailId(emailId)
+    setMobilePane('detail')
+  }
+
   const filteredMailboxes = React.useMemo(() => {
     const q = mailboxQuery.trim().toLowerCase()
     const base = q
@@ -406,40 +447,48 @@ export function WorkspacePage() {
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
-      {/* Progressive 1 → 2 → 3 Pane Workspace: starts with Mailboxes only; opens Inbox on mailbox click; opens Reader on email click; both closable */}
+      {/* Mobile (< lg): Apple HIG 3-layer spatial push/pop navigation stack. Desktop (lg+): Progressive 1 → 2 → 3 column split view. */}
       <div
         className={cn(
-          'grid min-h-0 flex-1 grid-cols-1',
+          'relative min-h-0 flex-1 overflow-hidden lg:grid lg:overflow-visible',
           selectedMailboxId && selectedEmailId
             ? 'lg:grid-cols-[244px_276px_minmax(0,1fr)] xl:grid-cols-[280px_320px_minmax(0,1fr)]'
             : selectedMailboxId
               ? 'lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[308px_minmax(0,1fr)]'
-              : 'grid-cols-1'
+              : 'lg:grid-cols-1'
         )}
       >
-        {/* ─── Pane 1: Mailboxes List (Grid when inbox closed, Rail when inbox open) ─── */}
+        {/* ─── Layer 1: Mailboxes List ─── */}
         <section
+          aria-hidden={mobilePane !== 'mailboxes' ? undefined : false}
           className={cn(
-            'flex min-h-0 flex-col',
-            selectedMailboxId && 'border-r',
-            selectedMailboxId && mobilePane !== 'mailboxes' && 'hidden lg:flex'
+            'bg-background absolute inset-0 z-10 flex min-h-0 flex-col transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-[translate,opacity] motion-reduce:transition-none lg:static lg:inset-auto lg:z-auto lg:translate-x-0 lg:opacity-100 lg:transition-none',
+            mobilePane === 'mailboxes'
+              ? 'translate-x-0 opacity-100'
+              : mobilePane === 'emails'
+                ? 'pointer-events-none -translate-x-[24%] opacity-40 lg:pointer-events-auto'
+                : 'pointer-events-none -translate-x-[24%] opacity-0 lg:pointer-events-auto',
+            selectedMailboxId && 'lg:border-r'
           )}
         >
           <div
             className={cn(
-              'flex border-b p-3',
-              selectedMailboxId
-                ? 'flex-col gap-2.5'
-                : 'flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5'
+              'flex border-b p-3 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5',
+              selectedMailboxId && 'lg:flex-col lg:items-stretch lg:px-3'
             )}
           >
-            <div className={cn('flex items-center gap-1.5', selectedMailboxId ? 'w-full' : 'sm:w-auto')}>
+            <div
+              className={cn(
+                'flex items-center gap-1.5 sm:w-auto',
+                selectedMailboxId && 'lg:w-full'
+              )}
+            >
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className={cn(selectedMailboxId ? 'flex-1' : 'inline-flex')}>
+                  <span className={cn('inline-flex flex-1 sm:flex-initial', selectedMailboxId && 'lg:flex-1')}>
                     <Button
                       size='sm'
-                      className={cn('h-8 text-xs', selectedMailboxId ? 'w-full' : 'px-3.5')}
+                      className={cn('h-8 w-full text-xs sm:px-3.5', selectedMailboxId && 'lg:px-3')}
                       onClick={handleQuickCreateRandom}
                       disabled={quickCreating || createDisabled}
                     >
@@ -476,16 +525,15 @@ export function WorkspacePage() {
               value={mailboxQuery}
               onChange={setMailboxQuery}
               placeholder='筛选备注或邮箱地址...'
-              className={cn(!selectedMailboxId && 'sm:w-72')}
+              className={cn('sm:w-72', selectedMailboxId && 'lg:w-full')}
             />
           </div>
 
           <ScrollArea className='min-h-0 flex-1'>
             <div
               className={cn(
-                selectedMailboxId
-                  ? 'space-y-1 p-2'
-                  : 'grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3 sm:p-5'
+                'grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:p-5',
+                selectedMailboxId ? 'lg:block lg:space-y-1 lg:p-2' : 'lg:grid-cols-3'
               )}
             >
               {loadingInit ? (
@@ -531,24 +579,20 @@ export function WorkspacePage() {
                         <div
                           role='button'
                           tabIndex={0}
-                          onClick={() => {
-                            setSelectedMailboxId(mb.id)
-                            setMobilePane('emails')
-                          }}
+                          onClick={() => openMailbox(mb.id)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault()
-                              setSelectedMailboxId(mb.id)
-                              setMobilePane('emails')
+                              openMailbox(mb.id)
                             }
                           }}
                           className={cn(
-                            'group relative flex flex-col gap-1.5 rounded-lg border text-left transition-all',
-                            selectedMailboxId ? 'p-2.5' : 'bg-card/60 p-3.5',
+                            'group relative flex flex-col gap-1.5 rounded-lg border text-left transition-all bg-card/60 p-3.5',
+                            selectedMailboxId && 'lg:bg-transparent lg:p-2.5',
                             isSelected
                               ? 'border-primary/40 bg-accent/70 shadow-2xs'
                               : selectedMailboxId
-                                ? 'border-transparent hover:border-border hover:bg-muted/40'
+                                ? 'border-border/80 hover:border-primary/40 hover:bg-muted/35 lg:border-transparent lg:hover:border-border lg:hover:bg-muted/40'
                                 : 'border-border/80 hover:border-primary/40 hover:bg-muted/35'
                           )}
                         >
@@ -794,35 +838,55 @@ export function WorkspacePage() {
           </ScrollArea>
         </section>
 
-        {/* ─── Pane 2: Emails List for Selected Mailbox (Only rendered when a mailbox is opened) ─── */}
-        {selectedMailboxId && (
-          <section
-            className={cn(
-              'flex min-h-0 flex-col',
-              selectedEmailId && 'border-r',
-              mobilePane !== 'emails' && 'hidden lg:flex'
-            )}
-          >
+        {/* ─── Layer 2: Emails List for Selected Mailbox (Always mounted on < lg for 60fps push/pop; conditional column on lg+) ─── */}
+        <section
+          aria-hidden={mobilePane !== 'emails' ? undefined : false}
+          className={cn(
+            'bg-background absolute inset-0 z-20 flex min-h-0 flex-col transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-[translate,opacity] motion-reduce:transition-none lg:static lg:inset-auto lg:z-auto lg:translate-x-0 lg:opacity-100 lg:shadow-none lg:transition-none',
+            !selectedMailboxId && 'lg:hidden',
+            selectedMailboxId && 'lg:animate-in lg:fade-in-0 lg:slide-in-from-right-2 lg:duration-200 motion-reduce:lg:animate-none',
+            selectedEmailId && 'lg:border-r',
+            mobilePane === 'emails'
+              ? 'translate-x-0 opacity-100 shadow-[-12px_0_28px_-12px_rgba(0,0,0,0.45)]'
+              : mobilePane === 'detail'
+                ? 'pointer-events-none -translate-x-[24%] opacity-40 lg:pointer-events-auto'
+                : 'pointer-events-none translate-x-full opacity-100 lg:pointer-events-auto'
+          )}
+        >
             <div className='flex flex-col gap-2.5 border-b p-3'>
-              <div className='flex items-center justify-between gap-2'>
-                <div className='flex min-w-0 items-center gap-1.5'>
-                  <Button
-                    size='icon-sm'
-                    variant='ghost'
-                    className='lg:hidden'
-                    onClick={() => setMobilePane('mailboxes')}
+              {/* Mobile full-width back row: left back button + right current mailbox remark/address */}
+              <div className='flex items-center justify-between gap-3 lg:hidden'>
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  className='-ml-1.5 h-7 shrink-0 gap-1 px-2 text-xs'
+                  onClick={handleMobileBackToMailboxes}
+                >
+                  <ArrowLeft className='size-4' />
+                  <span>返回邮箱</span>
+                </Button>
+                {selectedMailbox && (
+                  <div
+                    className={cn(
+                      'min-w-0 truncate text-right text-xs font-medium text-foreground/90',
+                      !selectedMailbox.remark?.trim() && 'font-mono'
+                    )}
+                    title={selectedMailbox.full_address}
                   >
-                    <ArrowLeft className='size-4' />
-                  </Button>
-                  <div className='min-w-0'>
-                    <div className='truncate text-sm font-semibold'>
-                      收件箱
-                      {emails.length > 0 && (
-                        <span className='ml-1.5 text-xs font-normal text-muted-foreground'>
-                          ({starredOnly ? `${filteredEmails.length}/${emails.length}` : emails.length})
-                        </span>
-                      )}
-                    </div>
+                    {selectedMailbox.remark?.trim() || selectedMailbox.full_address}
+                  </div>
+                )}
+              </div>
+
+              <div className='flex items-center justify-between gap-2'>
+                <div className='min-w-0'>
+                  <div className='truncate text-sm font-semibold'>
+                    收件箱
+                    {emails.length > 0 && (
+                      <span className='ml-1.5 text-xs font-normal text-muted-foreground'>
+                        ({starredOnly ? `${filteredEmails.length}/${emails.length}` : emails.length})
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -909,7 +973,7 @@ export function WorkspacePage() {
                       <Button
                         size='icon-sm'
                         variant='ghost'
-                        className='size-7 text-muted-foreground hover:text-foreground'
+                        className='hidden size-7 text-muted-foreground hover:text-foreground lg:inline-flex'
                         onClick={handleCloseInbox}
                         aria-label='关闭收件箱'
                       >
@@ -972,15 +1036,11 @@ export function WorkspacePage() {
                           <div
                             role='button'
                             tabIndex={0}
-                            onClick={() => {
-                              setSelectedEmailId(item.id)
-                              setMobilePane('detail')
-                            }}
+                            onClick={() => openEmail(item.id)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault()
-                                setSelectedEmailId(item.id)
-                                setMobilePane('detail')
+                                openEmail(item.id)
                               }
                             }}
                             className={cn(
@@ -1078,46 +1138,64 @@ export function WorkspacePage() {
                 )}
               </div>
             </ScrollArea>
-          </section>
-        )}
+        </section>
 
-        {/* ─── Pane 3: Email Reading Pane (Only rendered when an email is explicitly opened) ─── */}
-        {selectedMailboxId && selectedEmailId && (
-          <section
-            className={cn(
-              'bg-background flex min-h-0 flex-col',
-              mobilePane !== 'detail' && 'hidden lg:flex'
-            )}
-          >
+        {/* ─── Layer 3: Email Reading Pane (Always mounted on < lg for 60fps push/pop; conditional column on lg+) ─── */}
+        <section
+          aria-hidden={mobilePane !== 'detail' ? undefined : false}
+          className={cn(
+            'bg-background absolute inset-0 z-30 flex min-h-0 flex-col transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-[translate,opacity] motion-reduce:transition-none lg:static lg:inset-auto lg:z-auto lg:translate-x-0 lg:shadow-none lg:transition-none',
+            (!selectedMailboxId || !selectedEmailId) && 'lg:hidden',
+            selectedMailboxId && selectedEmailId && 'lg:animate-in lg:fade-in-0 lg:slide-in-from-right-2 lg:duration-200 motion-reduce:lg:animate-none',
+            mobilePane === 'detail'
+              ? 'translate-x-0 shadow-[-12px_0_28px_-12px_rgba(0,0,0,0.45)]'
+              : 'pointer-events-none translate-x-full lg:pointer-events-auto'
+          )}
+        >
             {loadingDetail ? (
-              <div className='space-y-4 p-6'>
-                <Skeleton className='h-6 w-2/3' />
-                <Skeleton className='h-4 w-1/3' />
-                <Separator />
-                <Skeleton className='h-64 w-full' />
-              </div>
+              <>
+                <div className='flex items-center border-b px-3 py-2.5 lg:hidden'>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    className='h-7 gap-1 px-1.5 text-xs'
+                    onClick={handleMobileBackToEmails}
+                  >
+                    <ArrowLeft className='size-4' />
+                    <span>收件箱</span>
+                  </Button>
+                </div>
+                <div className='space-y-4 p-5 sm:p-6'>
+                  <Skeleton className='h-6 w-2/3' />
+                  <Skeleton className='h-4 w-1/3' />
+                  <Separator />
+                  <Skeleton className='h-64 w-full' />
+                </div>
+              </>
             ) : emailDetail ? (
               <>
                 {/* Reading toolbar */}
-                <div className='flex items-center justify-between gap-2 border-b px-4 py-2.5'>
-                  <div className='flex items-center gap-2'>
-                    <Button
-                      size='sm'
-                      variant='ghost'
-                      className='h-7 px-2 lg:hidden'
-                      onClick={() => setMobilePane('emails')}
-                    >
-                      <ArrowLeft className='size-4' />
-                      返回列表
-                    </Button>
-                  </div>
+                <div className='flex items-center justify-between gap-1.5 border-b px-3 py-2.5 sm:gap-2 sm:px-4'>
                   <div className='flex items-center gap-1.5'>
                     <Button
                       size='sm'
+                      variant='ghost'
+                      className='h-7 gap-1 px-1.5 text-xs lg:hidden'
+                      onClick={handleMobileBackToEmails}
+                    >
+                      <ArrowLeft className='size-4' />
+                      <span className='sm:hidden'>收件箱</span>
+                      <span className='hidden sm:inline'>返回收件箱</span>
+                    </Button>
+                  </div>
+                  <div className='flex items-center gap-1 sm:gap-1.5'>
+                    <Button
+                      size='sm'
                       variant='outline'
-                      className='h-7 px-2.5 text-xs'
+                      className='h-7 px-2 text-xs sm:px-2.5'
                       disabled={isReadOnlyKey}
                       onClick={() => handleToggleStar(emailDetail.id, !emailDetail.is_starred)}
+                      aria-label={emailDetail.is_starred ? '已收藏' : '收藏'}
                     >
                       <Star
                         className={cn(
@@ -1126,98 +1204,35 @@ export function WorkspacePage() {
                             'fill-star text-star'
                         )}
                       />
-                      {emailDetail.is_starred ? '已收藏' : '收藏'}
+                      <span className='hidden sm:inline'>
+                        {emailDetail.is_starred ? '已收藏' : '收藏'}
+                      </span>
                     </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size='sm' variant='outline' className='h-7 gap-1 px-2.5 text-xs'>
-                          <Copy className='size-3.5' />
-                          复制
-                          <ChevronDown className='size-3 opacity-60' />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align='end' className='w-44'>
-                        {(() => {
-                          const otp = extractVerificationCode(emailDetail.subject, emailDetail.body_text)
-                          return otp ? (
-                            <>
-                              <DropdownMenuItem
-                                onClick={() => handleCopyText(otp, 'copy-otp', `验证码 ${otp} 已复制`)}
-                              >
-                                <KeyRound className='size-3.5' />
-                                复制验证码 ({otp})
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                            </>
-                          ) : null
-                        })()}
-                        <DropdownMenuItem
-                          onClick={() => handleCopyText(emailDetail.sender || '', 'copy-sender', '发件人已复制')}
-                        >
-                          <Copy className='size-3.5' />
-                          复制发件人
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => handleCopyText(emailDetail.subject || '', 'copy-subject', '邮件主题已复制')}
-                        >
-                          <Copy className='size-3.5' />
-                          复制邮件主题
-                        </DropdownMenuItem>
-                        {selectedMailbox?.full_address && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              handleCopyText(selectedMailbox.full_address, 'copy-recipient', '收件人地址已复制')
-                            }
-                          >
-                            <Copy className='size-3.5' />
-                            复制收件人
-                          </DropdownMenuItem>
-                        )}
-                        {emailDetail.body_text && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              handleCopyText(emailDetail.body_text, 'copy-body', '纯文本正文已复制')
-                            }
-                          >
-                            <FileText className='size-3.5' />
-                            复制纯文本正文
-                          </DropdownMenuItem>
-                        )}
-                        {emailDetail.raw_message && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              handleCopyText(emailDetail.raw_message || '', 'copy-raw', '原始报文已复制')
-                            }
-                          >
-                            <FileText className='size-3.5' />
-                            复制原始报文
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => handleCopyText(emailDetail.id, 'copy-id', '邮件 ID 已复制')}
-                        >
-                          <Copy className='size-3.5' />
-                          复制邮件 ID
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <EmailCopyMenu
+                      id={emailDetail.id}
+                      sender={emailDetail.sender}
+                      recipient={selectedMailbox?.full_address}
+                      subject={emailDetail.subject}
+                      bodyText={emailDetail.body_text}
+                      rawMessage={emailDetail.raw_message}
+                    />
                     <Button
                       size='sm'
                       variant='outline'
-                      className='text-destructive hover:bg-destructive/10 hover:text-destructive h-7 px-2.5 text-xs'
+                      className='text-destructive hover:bg-destructive/10 hover:text-destructive h-7 px-2 text-xs sm:px-2.5'
                       disabled={isReadOnlyKey}
                       onClick={() => handleDeleteEmail(emailDetail.id)}
+                      aria-label='删除邮件'
                     >
                       <Trash2 className='size-3.5' />
-                      删除
+                      <span className='hidden sm:inline'>删除</span>
                     </Button>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
                           size='icon-sm'
                           variant='ghost'
-                          className='size-7 text-muted-foreground hover:text-foreground'
+                          className='hidden size-7 text-muted-foreground hover:text-foreground lg:inline-flex'
                           onClick={handleCloseEmail}
                           aria-label='关闭邮件'
                         >
@@ -1230,56 +1245,22 @@ export function WorkspacePage() {
                 </div>
 
                 <ScrollArea className='min-h-0 flex-1'>
-                  <div className='mx-auto max-w-3xl space-y-5 p-5 sm:p-6'>
-                    <div className='space-y-3'>
-                      <h1 className='text-lg leading-snug font-semibold tracking-tight text-foreground sm:text-xl'>
-                        {emailDetail.subject || '(无主题)'}
-                      </h1>
-
-                      <div className='bg-muted/35 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5'>
-                        <div className='flex min-w-0 items-center gap-2.5'>
-                          <Avatar className='size-9 border'>
-                            <AvatarFallback className='bg-primary/10 text-primary text-xs font-semibold'>
-                              {getSenderDisplay(emailDetail.sender).initial}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className='min-w-0'>
-                            <div className='truncate text-sm font-medium text-foreground'>
-                              {emailDetail.sender || '未知发件人'}
-                            </div>
-                            <div className='truncate text-xs text-muted-foreground'>
-                              收件人：
-                              <span className='font-mono text-foreground/80'>
-                                {selectedMailbox?.full_address || '—'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                        <div className='ml-auto shrink-0 text-right text-xs text-muted-foreground'>
-                          <div>{formatDateTime(emailDetail.received_at)}</div>
-                          <div>{formatRelativeTime(emailDetail.received_at)}</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <EmailRenderer
-                      id={emailDetail.id}
-                      sender={emailDetail.sender}
-                      recipient={selectedMailbox?.full_address}
-                      receivedAt={emailDetail.received_at}
-                      sizeBytes={emailDetail.size_bytes}
-                      isStarred={Boolean(emailDetail.is_starred)}
-                      subject={emailDetail.subject}
-                      bodyHtml={emailDetail.body_html}
-                      bodyText={emailDetail.body_text}
-                      rawMessage={emailDetail.raw_message}
-                    />
-                  </div>
+                  <EmailDetailView
+                    id={emailDetail.id}
+                    sender={emailDetail.sender}
+                    recipient={selectedMailbox?.full_address}
+                    receivedAt={emailDetail.received_at}
+                    sizeBytes={emailDetail.size_bytes}
+                    isStarred={Boolean(emailDetail.is_starred)}
+                    subject={emailDetail.subject}
+                    bodyHtml={emailDetail.body_html}
+                    bodyText={emailDetail.body_text}
+                    rawMessage={emailDetail.raw_message}
+                  />
                 </ScrollArea>
               </>
             ) : null}
-          </section>
-        )}
+        </section>
       </div>
 
       <CreateMailboxDialog

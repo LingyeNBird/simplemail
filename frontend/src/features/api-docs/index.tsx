@@ -9,6 +9,14 @@ import { PageShell } from '@/components/layout/page-shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 type CodeLang = 'curl' | 'python' | 'javascript'
 type EndpointGroup = '认证与密钥' | '临时邮箱' | '收件箱邮件' | '域名池' | '管理后台' | '自动化脚本'
@@ -186,6 +194,19 @@ const ENDPOINTS: EndpointDoc[] = [
     }),
   },
   {
+    id: 'starred-emails',
+    group: '收件箱邮件',
+    method: 'GET',
+    path: '/api/starred-emails',
+    title: '获取收藏邮件汇总列表',
+    description: '汇总返回当前账户所有已收藏邮件及其所属邮箱（即使原邮箱已删除仍保留）；配套 GET/DELETE /api/starred-emails/:id。',
+    buildCode: (base, key) => ({
+      curl: `curl -s "${base}/api/starred-emails?page=1&size=50" \\\n  -H "Authorization: Bearer ${key}"`,
+      python: `import requests\n\nr = requests.get(\n    "${base}/api/starred-emails",\n    params={"page": 1, "size": 50},\n    headers={"Authorization": "Bearer ${key}"},\n)\nprint(r.json()["data"])`,
+      javascript: `const res = await fetch("${base}/api/starred-emails?page=1&size=50", {\n  headers: { Authorization: "Bearer ${key}" },\n});\nconsole.log(await res.json());`,
+    }),
+  },
+  {
     id: 'delete-email',
     group: '收件箱邮件',
     method: 'DELETE',
@@ -309,6 +330,20 @@ const ENDPOINTS: EndpointDoc[] = [
     }),
   },
   {
+    id: 'retained-mail-star',
+    group: '管理后台',
+    method: 'PUT',
+    path: '/api/admin/retained-mails/:id/star',
+    title: '收藏 / 取消收藏留存邮件',
+    description: '将单封留存邮件加入或移出收藏汇总（需管理员权限）。',
+    adminOnly: true,
+    buildCode: (base, key) => ({
+      curl: `curl -s -X PUT "${base}/api/admin/retained-mails/<RETAINED_MAIL_ID>/star" \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"starred": true}'`,
+      python: `import requests\n\nr = requests.put(\n    "${base}/api/admin/retained-mails/<RETAINED_MAIL_ID>/star",\n    headers={"Authorization": "Bearer ${key}"},\n    json={"starred": True},\n)\nprint(r.json())`,
+      javascript: `await fetch("${base}/api/admin/retained-mails/<RETAINED_MAIL_ID>/star", {\n  method: "PUT",\n  headers: { Authorization: "Bearer ${key}", "Content-Type": "application/json" },\n  body: JSON.stringify({ starred: true }),\n});`,
+    }),
+  },
+  {
     id: 'e2e-automation',
     group: '自动化脚本',
     method: 'SCRIPT',
@@ -404,6 +439,40 @@ export function ApiDocsPage() {
         }
       />
 
+      {/* Mobile Quick Jump TOC (hidden on lg+ where sticky sidebar TOC is shown) */}
+      <div className='lg:hidden'>
+        <Select
+          onValueChange={(id) => {
+            document.getElementById(`ep-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }}
+        >
+          <SelectTrigger className='h-9 w-full text-xs'>
+            <SelectValue placeholder='快速跳转至接口目录...' />
+          </SelectTrigger>
+          <SelectContent>
+            {ENDPOINT_GROUPS.map((groupName) => {
+              const items = ENDPOINTS.filter((ep) => ep.group === groupName)
+              if (items.length === 0) return null
+              return (
+                <SelectGroup key={groupName}>
+                  <div className='px-2 py-1 text-[11px] font-medium text-muted-foreground'>
+                    {groupName}
+                  </div>
+                  {items.map((ep) => (
+                    <SelectItem key={ep.id} value={ep.id} className='text-xs'>
+                      <span className='mr-2 font-mono text-[10px] font-semibold opacity-80'>
+                        {ep.method}
+                      </span>
+                      {ep.title}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )
+            })}
+          </SelectContent>
+        </Select>
+      </div>
+
       {/* Two-Column API Reference */}
       <div className='grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]'>
         <aside className='hidden lg:block'>
@@ -437,26 +506,28 @@ export function ApiDocsPage() {
           </div>
         </aside>
 
-        <div className='space-y-4'>
+        <div className='min-w-0 space-y-4'>
           {ENDPOINTS.map((ep) => {
             const code = ep.buildCode(baseUrl, displayKey)[lang]
             return (
-              <Card key={ep.id} id={`ep-${ep.id}`} className='scroll-mt-18 gap-3 py-4'>
-                <CardHeader className='px-5 pb-0'>
+              <Card key={ep.id} id={`ep-${ep.id}`} className='scroll-mt-18 gap-3 overflow-hidden py-4'>
+                <CardHeader className='px-4 pb-0 sm:px-5'>
                   <div className='flex flex-wrap items-center justify-between gap-2'>
-                    <div className='flex flex-wrap items-center gap-2'>
+                    <div className='flex min-w-0 flex-wrap items-center gap-2'>
                       <span
-                        className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-xs font-semibold ${METHOD_STYLE[ep.method]}`}
+                        className={`inline-flex shrink-0 items-center rounded border px-2 py-0.5 font-mono text-xs font-semibold ${METHOD_STYLE[ep.method]}`}
                       >
                         {ep.method}
                       </span>
-                      <code className='font-mono text-sm font-medium text-foreground'>{ep.path}</code>
+                      <code className='break-all font-mono text-xs font-medium text-foreground sm:text-sm'>
+                        {ep.path}
+                      </code>
                       {ep.adminOnly && <Badge variant='warning'>仅管理员</Badge>}
                     </div>
                     <Button
                       size='sm'
                       variant='ghost'
-                      className='h-7 px-2 text-xs'
+                      className='h-7 shrink-0 px-2 text-xs'
                       onClick={() => handleCopy(code, ep.id)}
                     >
                       {copiedId === ep.id ? (
@@ -470,13 +541,13 @@ export function ApiDocsPage() {
                   <CardTitle className='pt-1 text-base'>{ep.title}</CardTitle>
                   <CardDescription>{ep.description}</CardDescription>
                 </CardHeader>
-                <CardContent className='px-5'>
+                <CardContent className='px-4 sm:px-5'>
                   <div className='bg-[#21222c] text-[#f8f8f2] relative overflow-hidden rounded-lg border border-[#44475a]'>
                     <div className='flex items-center gap-1.5 border-b border-[#44475a]/80 px-3.5 py-2 text-[11px] text-[#9aa7cc]'>
                       <Terminal className='size-3.5 text-[#bd93f9]' />
                       <span>{lang}</span>
                     </div>
-                    <pre className='overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-[#f8f8f2]'>
+                    <pre className='max-w-full overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-[#f8f8f2]'>
                       {code}
                     </pre>
                   </div>

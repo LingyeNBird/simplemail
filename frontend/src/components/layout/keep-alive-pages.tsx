@@ -10,6 +10,7 @@ import { ApiDocsPage } from '@/features/api-docs'
 import { ApiKeysPage } from '@/features/api-keys'
 import { DomainsPage } from '@/features/domains'
 import { OverviewPage } from '@/features/overview'
+import { StarredEmailsPage } from '@/features/starred'
 import { WorkspacePage } from '@/features/workspace'
 
 const PageActiveContext = React.createContext<boolean>(true)
@@ -79,6 +80,7 @@ interface KeepAliveRouteConfig {
 
 const ROUTES: KeepAliveRouteConfig[] = [
   { path: '/', component: WorkspacePage, scrollable: false },
+  { path: '/starred', component: StarredEmailsPage, scrollable: true },
   { path: '/overview', component: OverviewPage, scrollable: true },
   { path: '/domains', component: DomainsPage, scrollable: true },
   { path: '/api-keys', component: ApiKeysPage, scrollable: true },

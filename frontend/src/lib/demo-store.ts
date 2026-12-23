@@ -17,6 +17,8 @@ import type {
   PublicSettings,
   RetainedMailDetail,
   RetainedMailSummary,
+  StarredEmailDetail,
+  StarredEmailSummary,
   Stats,
   UpdateAccountInput,
 } from '@/types/api'
@@ -412,6 +414,7 @@ let demoRetainedMails: RetainedMailDetail[] = [
     body_html: `<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:24px;color:#18181b"><h3>Payment Receipt</h3><p>Invoice <strong>#INV-2026-0891</strong> for <strong>$19.00</strong> has been paid.</p><p style="color:#71717a;font-size:13px">Sent to a non-existent mailbox and automatically retained for administrator inspection.</p></body></html>`,
     raw_message: `From: billing@saas-vendor.com\nTo: unknown-bot@mail.nightfly.dev\nSubject: Invoice #INV-2026-0891 Payment Receipt`,
     size_bytes: 2140,
+    is_starred: false,
     received_at: new Date(now - 35 * min).toISOString(),
   },
   {
@@ -423,7 +426,66 @@ let demoRetainedMails: RetainedMailDetail[] = [
     body_html: '',
     raw_message: `From: security@openai.com\nTo: expired-992@inbox.quickdrop.io\nSubject: Your verification code is 628190`,
     size_bytes: 980,
+    is_starred: true,
     received_at: new Date(now - 2 * hr).toISOString(),
+  },
+]
+
+interface DemoStarredEntry extends StarredEmailDetail {
+  account_id: string
+}
+
+let demoStarredEmails: DemoStarredEntry[] = [
+  {
+    id: 'em-101',
+    account_id: 'acc-admin-001',
+    source_type: 'mailbox',
+    mailbox_id: 'mb-001',
+    mailbox_address: 'stripe-test@mail.nightfly.dev',
+    mailbox_remark: 'Stripe 支付联调',
+    mailbox_deleted: false,
+    sender: 'Linear <no-reply@linear.app>',
+    subject: 'Your Linear login verification code: 482916',
+    body_text: demoEmails['mb-001'][0].body_text,
+    body_html: demoEmails['mb-001'][0].body_html,
+    raw_message: demoEmails['mb-001'][0].raw_message,
+    size_bytes: demoEmails['mb-001'][0].size_bytes,
+    received_at: demoEmails['mb-001'][0].received_at,
+    starred_at: new Date(now - 2 * min).toISOString(),
+  },
+  {
+    id: 'ret-002',
+    account_id: 'acc-admin-001',
+    source_type: 'retained',
+    mailbox_id: '',
+    mailbox_address: 'expired-992@inbox.quickdrop.io',
+    mailbox_remark: '',
+    mailbox_deleted: false,
+    sender: 'security@openai.com',
+    subject: 'Your verification code is 628190',
+    body_text: 'Your one-time verification code is 628190. Do not share this code.',
+    body_html: '',
+    raw_message: `From: security@openai.com\nTo: expired-992@inbox.quickdrop.io\nSubject: Your verification code is 628190`,
+    size_bytes: 980,
+    received_at: new Date(now - 2 * hr).toISOString(),
+    starred_at: new Date(now - 20 * min).toISOString(),
+  },
+  {
+    id: 'em-archived-01',
+    account_id: 'acc-admin-001',
+    source_type: 'mailbox',
+    mailbox_id: 'mb-deleted-legacy',
+    mailbox_address: 'legacy-invoice@mail.nightfly.dev',
+    mailbox_remark: '旧版账单（原邮箱已删）',
+    mailbox_deleted: true,
+    sender: 'Stripe <receipts@stripe.com>',
+    subject: 'Your receipt from Acme Cloud #2041-8812',
+    body_text: 'Payment of $24.00 received for Acme Cloud Pro. Receipt #2041-8812.',
+    body_html: `<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:24px;color:#18181b"><h3>Stripe Receipt</h3><p>Payment of <strong>$24.00</strong> received for Acme Cloud Pro.</p><p style="color:#71717a;font-size:13px">即使原临时邮箱已被删除或过期清理，这封已收藏的邮件依然完整保留在收藏夹中。</p></body></html>`,
+    raw_message: `From: Stripe <receipts@stripe.com>\nTo: legacy-invoice@mail.nightfly.dev\nSubject: Your receipt from Acme Cloud #2041-8812`,
+    size_bytes: 1620,
+    received_at: new Date(now - 18 * hr).toISOString(),
+    starred_at: new Date(now - 17 * hr).toISOString(),
   },
 ]
 
@@ -854,12 +916,101 @@ export const demoBackend = {
 
   async toggleEmailStar(mailboxId: string, emailId: string, starred: boolean): Promise<EmailDetail> {
     await delay(70)
-    const { key } = resolveSession()
+    const { account, key } = resolveSession()
     assertWritable(key)
     const found = (demoEmails[mailboxId] || []).find((e) => e.id === emailId)
     if (!found) throw new Error('email not found')
     found.is_starred = starred
+    if (starred) {
+      const mb = demoMailboxes.find((m) => m.id === mailboxId)
+      const entry: DemoStarredEntry = {
+        id: found.id,
+        account_id: account.id,
+        source_type: 'mailbox',
+        mailbox_id: mailboxId,
+        mailbox_address: mb?.full_address || '',
+        mailbox_remark: mb?.remark || '',
+        mailbox_deleted: !mb,
+        sender: found.sender,
+        subject: found.subject,
+        body_text: found.body_text,
+        body_html: found.body_html,
+        raw_message: found.raw_message,
+        size_bytes: found.size_bytes,
+        received_at: found.received_at,
+        starred_at: new Date().toISOString(),
+      }
+      demoStarredEmails = [entry, ...demoStarredEmails.filter((s) => s.id !== found.id)]
+    } else {
+      demoStarredEmails = demoStarredEmails.filter((s) => !(s.id === emailId && s.account_id === account.id))
+    }
     return { ...found }
+  },
+
+  async listStarredEmails(page = 1, size = 50): Promise<PaginatedList<StarredEmailSummary>> {
+    await delay(70)
+    const { account, key } = resolveSession()
+    const allowedIds = key.allowed_domain_ids.length > 0 ? getEffectiveDomainIds(account, key) : null
+    const allowedDomains = allowedIds
+      ? new Set(demoDomains.filter((d) => allowedIds.has(d.id)).map((d) => d.domain.toLowerCase()))
+      : null
+
+    const visible = demoStarredEmails
+      .filter((s) => {
+        if (s.account_id !== account.id) return false
+        if (s.source_type === 'retained' && !account.is_admin) return false
+        if (allowedDomains) {
+          const dom = (s.mailbox_address.split('@')[1] || '').toLowerCase()
+          if (!allowedDomains.has(dom)) return false
+        }
+        return true
+      })
+      .map((s) => {
+        const liveMb = s.source_type === 'mailbox' ? demoMailboxes.find((m) => m.id === s.mailbox_id) : null
+        const { account_id: _, body_text: _bt, body_html: _bh, raw_message: _rm, ...summary } = s
+        return {
+          ...summary,
+          mailbox_remark: liveMb?.remark || summary.mailbox_remark || '',
+          mailbox_deleted: s.source_type === 'mailbox' ? !liveMb : false,
+        }
+      })
+
+    const start = (page - 1) * size
+    return {
+      data: visible.slice(start, start + size),
+      total: visible.length,
+      page,
+      size,
+    }
+  },
+
+  async getStarredEmail(id: string): Promise<StarredEmailDetail> {
+    await delay(60)
+    const { account } = resolveSession()
+    const found = demoStarredEmails.find((s) => s.id === id && s.account_id === account.id)
+    if (!found) throw new Error('starred email not found')
+    const liveMb = found.source_type === 'mailbox' ? demoMailboxes.find((m) => m.id === found.mailbox_id) : null
+    const { account_id: _, ...rest } = found
+    return {
+      ...rest,
+      mailbox_remark: liveMb?.remark || rest.mailbox_remark || '',
+      mailbox_deleted: found.source_type === 'mailbox' ? !liveMb : false,
+    }
+  },
+
+  async removeStarredEmail(id: string): Promise<void> {
+    await delay(70)
+    const { account, key } = resolveSession()
+    assertWritable(key)
+    const found = demoStarredEmails.find((s) => s.id === id && s.account_id === account.id)
+    demoStarredEmails = demoStarredEmails.filter((s) => !(s.id === id && s.account_id === account.id))
+    if (found?.source_type === 'retained') {
+      const rm = demoRetainedMails.find((m) => m.id === id)
+      if (rm) rm.is_starred = false
+    } else if (found?.mailbox_id) {
+      const em = (demoEmails[found.mailbox_id] || []).find((e) => e.id === id)
+      if (em) em.is_starred = false
+    }
   },
 
   simulateIncomingEmail(mailboxId: string): EmailDetail {
@@ -1266,6 +1417,38 @@ export const demoBackend = {
       await delay(60)
       const found = demoRetainedMails.find((m) => m.id === id)
       if (!found) throw new Error('retained mail not found')
+      return { ...found }
+    },
+
+    async toggleRetainedMailStar(id: string, starred: boolean): Promise<RetainedMailDetail> {
+      await delay(70)
+      const { account, key } = resolveSession()
+      assertWritable(key)
+      const found = demoRetainedMails.find((m) => m.id === id)
+      if (!found) throw new Error('retained mail not found')
+      found.is_starred = starred
+      if (starred) {
+        const entry: DemoStarredEntry = {
+          id: found.id,
+          account_id: account.id,
+          source_type: 'retained',
+          mailbox_id: '',
+          mailbox_address: found.recipient_address,
+          mailbox_remark: '',
+          mailbox_deleted: false,
+          sender: found.sender,
+          subject: found.subject,
+          body_text: found.body_text,
+          body_html: found.body_html,
+          raw_message: found.raw_message,
+          size_bytes: found.size_bytes,
+          received_at: found.received_at,
+          starred_at: new Date().toISOString(),
+        }
+        demoStarredEmails = [entry, ...demoStarredEmails.filter((s) => s.id !== found.id)]
+      } else {
+        demoStarredEmails = demoStarredEmails.filter((s) => !(s.id === id && s.source_type === 'retained'))
+      }
       return { ...found }
     },
 

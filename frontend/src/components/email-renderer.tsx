@@ -197,34 +197,43 @@ export function EmailRenderer({
               </div>
             </div>
           </div>
-          <Button size='sm' variant='outline' onClick={handleCopyCode} className='bg-background'>
+          <Button size='sm' variant='outline' onClick={handleCopyCode} className='bg-background shrink-0'>
             {copiedCode ? <Check className='size-3.5 text-success' /> : <Copy className='size-3.5' />}
-            {copiedCode ? '已复制' : '一键复制验证码'}
+            {copiedCode ? (
+              '已复制'
+            ) : (
+              <>
+                <span className='sm:hidden'>复制</span>
+                <span className='hidden sm:inline'>一键复制验证码</span>
+              </>
+            )}
           </Button>
         </div>
       )}
 
       <Tabs value={tab} onValueChange={setTab} className='w-full'>
-        <div className='flex items-center justify-between gap-2'>
-          <TabsList className='h-8'>
+        <div className='flex items-center justify-between gap-1.5 sm:gap-2'>
+          <TabsList className='h-8 max-w-full'>
             {hasHtml && (
-              <TabsTrigger value='html' className='h-7 px-2.5 text-xs'>
-                <Globe className='size-3.5' />
-                HTML 视图
+              <TabsTrigger value='html' className='h-7 px-2 text-xs sm:px-2.5'>
+                <Globe className='hidden size-3.5 sm:inline' />
+                <span className='sm:hidden'>HTML</span>
+                <span className='hidden sm:inline'>HTML 视图</span>
               </TabsTrigger>
             )}
-            <TabsTrigger value='text' className='h-7 px-2.5 text-xs'>
-              <FileText className='size-3.5' />
+            <TabsTrigger value='text' className='h-7 px-2 text-xs sm:px-2.5'>
+              <FileText className='hidden size-3.5 sm:inline' />
               纯文本
             </TabsTrigger>
             {rawMessage && (
-              <TabsTrigger value='raw' className='h-7 px-2.5 text-xs'>
-                <Code2 className='size-3.5' />
-                原始报文
+              <TabsTrigger value='raw' className='h-7 px-2 text-xs sm:px-2.5'>
+                <Code2 className='hidden size-3.5 sm:inline' />
+                <span className='sm:hidden'>原文</span>
+                <span className='hidden sm:inline'>原始报文</span>
               </TabsTrigger>
             )}
-            <TabsTrigger value='info' className='h-7 px-2.5 text-xs'>
-              <Info className='size-3.5' />
+            <TabsTrigger value='info' className='h-7 px-2 text-xs sm:px-2.5'>
+              <Info className='hidden size-3.5 sm:inline' />
               信息
             </TabsTrigger>
           </TabsList>
@@ -413,7 +422,7 @@ export function EmailRenderer({
                 ].map((row) => (
                   <div
                     key={row.label}
-                    className='grid grid-cols-[116px_minmax(0,1fr)] items-center gap-3 px-3.5 py-2'
+                    className='grid grid-cols-[96px_minmax(0,1fr)] items-center gap-2.5 px-3 py-2 sm:grid-cols-[116px_minmax(0,1fr)] sm:gap-3 sm:px-3.5'
                   >
                     <span className='text-muted-foreground'>{row.label}</span>
                     <span
@@ -436,7 +445,7 @@ export function EmailRenderer({
                   {stats.headers.map((h, i) => (
                     <div
                       key={`${h.key}-${i}`}
-                      className='grid grid-cols-[116px_minmax(0,1fr)] items-start gap-3 px-3.5 py-2'
+                      className='grid grid-cols-[96px_minmax(0,1fr)] items-start gap-2.5 px-3 py-2 sm:grid-cols-[116px_minmax(0,1fr)] sm:gap-3 sm:px-3.5'
                     >
                       <span className='font-mono text-[11px] font-medium text-muted-foreground break-all'>
                         {h.key}

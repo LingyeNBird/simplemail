@@ -184,28 +184,31 @@ export function AdminSettingsPage() {
         </div>
       ) : (
         <div className='grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]'>
-          {/* Sub-navigation matching shadcn-admin Settings */}
-          <nav className='flex gap-1 overflow-x-auto md:flex-col'>
+          {/* Sub-navigation: 2x2 grid on mobile (all 4 visible), vertical list on desktop */}
+          <nav className='grid grid-cols-2 gap-1.5 md:flex md:flex-col md:gap-1'>
             {SECTIONS.map((item) => (
               <button
                 key={item.id}
                 type='button'
                 onClick={() => setSection(item.id)}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors',
+                  'flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs font-medium transition-colors md:gap-2.5 md:border-transparent md:px-3 md:text-sm',
                   section === item.id
-                    ? 'bg-accent text-accent-foreground'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                    ? 'border-primary/30 bg-accent text-accent-foreground md:border-transparent'
+                    : 'border-border/60 text-muted-foreground hover:bg-muted/60 hover:text-foreground md:border-transparent'
                 )}
               >
-                <item.icon className='size-4 shrink-0' />
-                {item.label}
+                <item.icon className='size-3.5 shrink-0 md:size-4' />
+                <span className='truncate'>{item.label}</span>
               </button>
             ))}
           </nav>
 
           {/* Settings Form Panel */}
-          <div className='space-y-5'>
+          <div
+            key={section}
+            className='animate-in fade-in-0 min-w-0 space-y-5 duration-150 motion-reduce:animate-none'
+          >
             {section === 'general' && (
               <Card>
                 <CardHeader>
@@ -539,7 +542,7 @@ export function AdminSettingsPage() {
                     />
                   </div>
 
-                  <div className='flex items-center justify-between pt-2'>
+                  <div className='flex flex-wrap items-center justify-between gap-2 pt-2'>
                     <span className='text-xs text-muted-foreground'>
                       修改开关后点击右上角「保存更改」同步至服务端，换浏览器或设备依然保持一致。
                     </span>

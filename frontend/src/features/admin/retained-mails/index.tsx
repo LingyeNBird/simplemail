@@ -3,14 +3,15 @@ import {
   Archive,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Loader2,
   RefreshCw,
+  Star,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuth } from '@/context/auth-context'
 import { api } from '@/lib/api'
-import { copyToClipboard, formatBytes, formatDateTime, formatRelativeTime } from '@/lib/utils'
+import { cn, formatBytes, formatRelativeTime } from '@/lib/utils'
 import type { RetainedMailDetail, RetainedMailSummary } from '@/types/api'
 import {
   AlertDialog,
@@ -39,15 +40,18 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { EmailRenderer } from '@/components/email-renderer'
+import { EmailCopyMenu, EmailDetailView } from '@/components/email-detail-view'
 
 export function AdminRetainedMailsPage() {
+  const { account } = useAuth()
+  const isReadOnlyKey = account?.current_key?.scope === 'read_only'
   const [items, setItems] = React.useState<RetainedMailSummary[]>([])
   const [page, setPage] = React.useState(1)
   const [total, setTotal] = React.useState(0)
   const size = 20
   const [loading, setLoading] = React.useState(true)
   const [search, setSearch] = React.useState('')
+  const [starredOnly, setStarredOnly] = React.useState(false)
 
   const [activeId, setActiveId] = React.useState<string | null>(null)
   const [detail, setDetail] = React.useState<RetainedMailDetail | null>(null)
@@ -73,9 +77,30 @@ export function AdminRetainedMailsPage() {
     loadList(page)
   }, [page, loadList])
 
-  usePageSync(['retained'], () => {
+  usePageSync(['retained', 'starred'], () => {
     loadList(page, false)
   })
+
+  const handleToggleStar = async (id: string, nextStarred: boolean) => {
+    setItems((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, is_starred: nextStarred } : m))
+    )
+    setDetail((prev) =>
+      prev && prev.id === id ? { ...prev, is_starred: nextStarred } : prev
+    )
+    try {
+      await api.admin.toggleRetainedMailStar(id, nextStarred)
+      toast.success(nextStarred ? '已收藏留存邮件' : '已取消收藏')
+    } catch (err) {
+      setItems((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, is_starred: !nextStarred } : m))
+      )
+      setDetail((prev) =>
+        prev && prev.id === id ? { ...prev, is_starred: !nextStarred } : prev
+      )
+      toast.error(err instanceof Error ? err.message : '更新收藏状态失败')
+    }
+  }
 
   const openDetail = async (id: string) => {
     setActiveId(id)
@@ -107,15 +132,19 @@ export function AdminRetainedMailsPage() {
   }
 
   const filtered = React.useMemo(() => {
+    let list = items
+    if (starredOnly) {
+      list = list.filter((m) => m.is_starred)
+    }
     const q = search.trim().toLowerCase()
-    if (!q) return items
-    return items.filter(
+    if (!q) return list
+    return list.filter(
       (m) =>
         m.recipient_address.toLowerCase().includes(q) ||
         m.sender.toLowerCase().includes(q) ||
         (m.subject || '').toLowerCase().includes(q)
     )
-  }, [items, search])
+  }, [items, search, starredOnly])
 
   const totalPages = Math.max(1, Math.ceil(total / size))
 
@@ -125,7 +154,7 @@ export function AdminRetainedMailsPage() {
         title='留存邮件'
         description='投递到不存在或已过期收件地址的邮件会自动留存，点击任意行在侧边抽屉直接预览。'
         actions={
-          <Button size='sm' variant='outline' onClick={() => loadList(page, true)}>
+          <Button size='sm' variant='outline' className='w-fit' onClick={() => loadList(page, true)}>
             <RefreshCw className='size-4' />
             刷新列表
           </Button>
@@ -133,19 +162,101 @@ export function AdminRetainedMailsPage() {
       />
 
       <Card className='gap-0 py-0 overflow-hidden'>
-        <div className='flex flex-wrap items-center justify-between gap-3 border-b p-4'>
+        <div className='flex flex-col gap-2.5 border-b p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4'>
           <SearchInput
             value={search}
             onChange={setSearch}
             placeholder='搜索收件人、发件人或主题...'
-            className='w-full sm:w-72'
+            className='w-full sm:w-64'
           />
-          <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-            <Archive className='size-3.5' />共 {total} 封留存邮件
+          <div className='flex flex-wrap items-center justify-between gap-2 sm:flex-1 sm:justify-end'>
+            <Button
+              size='sm'
+              variant={starredOnly ? 'secondary' : 'outline'}
+              className='h-8 gap-1.5 px-2.5 text-xs whitespace-nowrap'
+              onClick={() => setStarredOnly((v) => !v)}
+            >
+              <Star className={cn('size-3.5', starredOnly && 'fill-star text-star')} />
+              仅看收藏
+            </Button>
+            <div className='flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground'>
+              <Archive className='size-3.5' />
+              共 {total} 封
+            </div>
           </div>
         </div>
 
         <CardContent className='p-0'>
+          {/* Mobile Card List (< md) */}
+          <div className='divide-y md:hidden'>
+            {loading ? (
+              <div className='py-12 text-center'>
+                <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className='py-14 text-center text-sm text-muted-foreground'>暂无留存邮件</div>
+            ) : (
+              filtered.map((mail) => (
+                <div
+                  key={mail.id}
+                  className='hover:bg-muted/30 flex items-start justify-between gap-2 p-3.5 transition-colors'
+                  onClick={() => openDetail(mail.id)}
+                >
+                  <div className='min-w-0 flex-1 space-y-1'>
+                    <div className='line-clamp-1 text-sm font-medium text-foreground'>
+                      {mail.subject || '(无主题)'}
+                    </div>
+                    <div className='truncate font-mono text-[11px] text-foreground/80'>
+                      收件：{mail.recipient_address}
+                    </div>
+                    <div className='flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground'>
+                      <span className='max-w-[180px] truncate'>{mail.sender || '—'}</span>
+                      <span>·</span>
+                      <span>{formatRelativeTime(mail.received_at)}</span>
+                      <span>·</span>
+                      <span>{formatBytes(mail.size_bytes)}</span>
+                    </div>
+                  </div>
+                  <div className='flex shrink-0 items-center gap-0.5'>
+                    <Button
+                      size='icon-sm'
+                      variant='ghost'
+                      className='size-7'
+                      disabled={isReadOnlyKey}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleToggleStar(mail.id, !mail.is_starred)
+                      }}
+                      title={mail.is_starred ? '取消收藏' : '收藏邮件'}
+                    >
+                      <Star
+                        className={cn(
+                          'size-3.5',
+                          mail.is_starred ? 'fill-star text-star' : 'text-muted-foreground'
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      size='icon-sm'
+                      variant='ghost'
+                      className='text-destructive hover:bg-destructive/10 hover:text-destructive size-7'
+                      disabled={isReadOnlyKey}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setDeleteTarget(mail)
+                      }}
+                      title='删除留存邮件'
+                    >
+                      <Trash2 className='size-3.5' />
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table (>= md) */}
+          <div className='hidden md:block'>
           <Table>
             <TableHeader>
               <TableRow className='hover:bg-transparent'>
@@ -193,24 +304,45 @@ export function AdminRetainedMailsPage() {
                       {formatRelativeTime(mail.received_at)}
                     </TableCell>
                     <TableCell className='pr-4 text-right'>
-                      <Button
-                        size='icon-sm'
-                        variant='ghost'
-                        className='text-destructive hover:bg-destructive/10 hover:text-destructive'
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setDeleteTarget(mail)
-                        }}
-                        title='删除留存邮件'
-                      >
-                        <Trash2 className='size-3.5' />
-                      </Button>
+                      <div className='inline-flex items-center gap-0.5'>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          disabled={isReadOnlyKey}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleToggleStar(mail.id, !mail.is_starred)
+                          }}
+                          title={mail.is_starred ? '取消收藏' : '收藏邮件'}
+                        >
+                          <Star
+                            className={cn(
+                              'size-3.5',
+                              mail.is_starred ? 'fill-star text-star' : 'text-muted-foreground'
+                            )}
+                          />
+                        </Button>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          className='text-destructive hover:bg-destructive/10 hover:text-destructive'
+                          disabled={isReadOnlyKey}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDeleteTarget(mail)
+                          }}
+                          title='删除留存邮件'
+                        >
+                          <Trash2 className='size-3.5' />
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))
               )}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
 
         {totalPages > 1 && (
@@ -244,76 +376,78 @@ export function AdminRetainedMailsPage() {
         )}
       </Card>
 
-      {/* Slide-over Retained Mail Reader Sheet */}
+      {/* Slide-over Retained Mail Reader Sheet (reusing unified EmailDetailView + EmailCopyMenu) */}
       <Sheet open={Boolean(activeId)} onOpenChange={(o) => !o && setActiveId(null)}>
-        <SheetContent className='w-full overflow-y-auto sm:max-w-2xl'>
-          <SheetHeader className='border-b pb-4'>
-            <div className='flex items-center gap-2'>
-              <Badge variant='info'>已留存</Badge>
-              <span className='text-xs text-muted-foreground'>
-                {detail ? formatDateTime(detail.received_at) : ''}
-              </span>
-            </div>
-            <SheetTitle className='pr-6 text-lg leading-snug'>
-              {loadingDetail ? '加载中...' : detail?.subject || '(无主题)'}
-            </SheetTitle>
-            {detail && (
-              <SheetDescription asChild>
-                <div className='space-y-1 pt-1 text-xs'>
-                  <div className='flex items-center gap-1.5'>
-                    <span>收件人：</span>
-                    <code className='font-mono text-foreground'>{detail.recipient_address}</code>
-                    <button
-                      type='button'
-                      onClick={async () => {
-                        if (await copyToClipboard(detail.recipient_address)) {
-                          toast.success('已复制收件地址')
-                        }
-                      }}
-                      className='text-muted-foreground hover:text-foreground'
-                    >
-                      <Copy className='size-3' />
-                    </button>
-                  </div>
-                  <div>
-                    发件人：<span className='text-foreground'>{detail.sender || '—'}</span>
-                  </div>
-                </div>
-              </SheetDescription>
-            )}
+        <SheetContent className='flex w-full max-w-full flex-col gap-0 p-0 sm:max-w-2xl'>
+          <SheetHeader className='sr-only'>
+            <SheetTitle>{loadingDetail ? '加载中...' : detail?.subject || '(无主题)'}</SheetTitle>
+            <SheetDescription>留存邮件阅读器</SheetDescription>
           </SheetHeader>
 
-          <div className='p-5'>
-            {loadingDetail ? (
-              <div className='space-y-3'>
-                <Skeleton className='h-10 w-full' />
-                <Skeleton className='h-64 w-full' />
-              </div>
-            ) : detail ? (
-              <div className='space-y-4'>
-                <EmailRenderer
+          {/* Unified Reading Toolbar matching WorkspacePage */}
+          <div className='flex items-center justify-between gap-2 border-b py-2.5 pr-11 pl-4'>
+            <Badge variant='info'>已留存</Badge>
+            {detail && (
+              <div className='flex items-center gap-1.5'>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='h-7 px-2 text-xs sm:px-2.5'
+                  disabled={isReadOnlyKey}
+                  onClick={() => handleToggleStar(detail.id, !detail.is_starred)}
+                  aria-label={detail.is_starred ? '已收藏' : '收藏'}
+                >
+                  <Star
+                    className={cn('size-3.5', detail.is_starred && 'fill-star text-star')}
+                  />
+                  <span className='hidden sm:inline'>
+                    {detail.is_starred ? '已收藏' : '收藏'}
+                  </span>
+                </Button>
+                <EmailCopyMenu
                   id={detail.id}
                   sender={detail.sender}
                   recipient={detail.recipient_address}
-                  receivedAt={detail.received_at}
-                  sizeBytes={detail.size_bytes}
                   subject={detail.subject}
-                  bodyHtml={detail.body_html}
                   bodyText={detail.body_text}
                   rawMessage={detail.raw_message}
                 />
-                <Separator />
-                <div className='flex justify-end'>
-                  <Button
-                    size='sm'
-                    variant='destructive'
-                    onClick={() => setDeleteTarget(detail)}
-                  >
-                    <Trash2 className='size-3.5' />
-                    删除此留存邮件
-                  </Button>
-                </div>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='text-destructive hover:bg-destructive/10 hover:text-destructive h-7 px-2 text-xs sm:px-2.5'
+                  disabled={isReadOnlyKey}
+                  onClick={() => setDeleteTarget(detail)}
+                  aria-label='删除留存邮件'
+                >
+                  <Trash2 className='size-3.5' />
+                  <span className='hidden sm:inline'>删除</span>
+                </Button>
               </div>
+            )}
+          </div>
+
+          <div className='min-h-0 flex-1 overflow-y-auto'>
+            {loadingDetail ? (
+              <div className='space-y-4 p-5 sm:p-6'>
+                <Skeleton className='h-6 w-2/3' />
+                <Skeleton className='h-14 w-full' />
+                <Separator />
+                <Skeleton className='h-64 w-full' />
+              </div>
+            ) : detail ? (
+              <EmailDetailView
+                id={detail.id}
+                sender={detail.sender}
+                recipient={detail.recipient_address}
+                receivedAt={detail.received_at}
+                sizeBytes={detail.size_bytes}
+                isStarred={Boolean(detail.is_starred)}
+                subject={detail.subject}
+                bodyHtml={detail.body_html}
+                bodyText={detail.body_text}
+                rawMessage={detail.raw_message}
+              />
             ) : null}
           </div>
         </SheetContent>

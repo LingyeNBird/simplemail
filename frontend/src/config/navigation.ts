@@ -7,6 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Settings,
+  Star,
   Users,
 } from 'lucide-react'
 
@@ -59,6 +60,13 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
     groupLabel: '工作台',
     icon: Inbox,
     shortcut: 'G I',
+  },
+  {
+    title: '收藏邮件',
+    url: '/starred',
+    group: 'workspace',
+    groupLabel: '工作台',
+    icon: Star,
   },
   {
     title: '概览',

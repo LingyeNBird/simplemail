@@ -142,10 +142,31 @@ export interface RetainedMailSummary {
   sender: string
   subject: string
   size_bytes: number
+  is_starred?: boolean
   received_at: string
 }
 
 export interface RetainedMailDetail extends RetainedMailSummary {
+  body_text: string
+  body_html: string
+  raw_message?: string
+}
+
+export interface StarredEmailSummary {
+  id: string
+  source_type: 'mailbox' | 'retained'
+  mailbox_id?: string
+  mailbox_address: string
+  mailbox_remark?: string
+  mailbox_deleted: boolean
+  sender: string
+  subject: string
+  size_bytes: number
+  received_at: string
+  starred_at: string
+}
+
+export interface StarredEmailDetail extends StarredEmailSummary {
   body_text: string
   body_html: string
   raw_message?: string

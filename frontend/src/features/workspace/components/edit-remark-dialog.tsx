@@ -75,13 +75,12 @@ export function EditRemarkDialog({ mailbox, onOpenChange, onUpdated }: EditRemar
             />
           </div>
 
-          <DialogFooter className='gap-2 sm:justify-between'>
+          <DialogFooter className='flex-row items-center justify-between gap-2'>
             {mailbox?.remark ? (
               <Button
                 type='button'
-                variant='ghost'
-                size='sm'
-                className='text-muted-foreground'
+                variant='outline'
+                className='text-destructive hover:bg-destructive/10 hover:text-destructive'
                 onClick={() => handleSave(undefined, '')}
                 disabled={saving}
               >

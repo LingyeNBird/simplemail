@@ -18,6 +18,8 @@ import type {
   PublicSettings,
   RetainedMailDetail,
   RetainedMailSummary,
+  StarredEmailDetail,
+  StarredEmailSummary,
   Stats,
   UpdateAccountInput,
 } from '@/types/api'
@@ -231,7 +233,7 @@ export const api = {
     else await apiFetch(`/api/mailboxes/${id}`, { method: 'DELETE' })
     dataCache.invalidateKeyPrefix(`emails:${id}`)
     dataCache.invalidateKeyPrefix(`email:${id}:`)
-    dataCache.invalidate(['mailboxes', 'stats'])
+    dataCache.invalidate(['mailboxes', 'stats', 'starred'])
   },
 
   async renewMailbox(id: string, minutes: number): Promise<Mailbox> {
@@ -315,7 +317,50 @@ export const api = {
         ).then((d) => d.email || d)
     dataCache.invalidateKeyPrefix(`emails:${mailboxId}`)
     dataCache.invalidateKeyPrefix(`email:${mailboxId}:${emailId}`)
+    dataCache.invalidate('starred')
     return res
+  },
+
+  async listStarredEmails(page = 1, size = 50, opts?: QueryOptions): Promise<PaginatedList<StarredEmailSummary>> {
+    return dataCache.getOrFetch(
+      `starred:${page}:${size}`,
+      async () => {
+        if (isDemoMode()) return demoBackend.listStarredEmails(page, size)
+        const d = await apiFetch<PaginatedList<StarredEmailSummary> | StarredEmailSummary[]>(
+          `/api/starred-emails?page=${page}&size=${size}`
+        )
+        if (Array.isArray(d)) {
+          return { data: d, total: d.length, page, size }
+        }
+        return {
+          data: d.data || [],
+          total: d.total || 0,
+          page: d.page || page,
+          size: d.size || size,
+        }
+      },
+      { ttlMs: 30_000, tags: ['starred'], force: opts?.force }
+    )
+  },
+
+  async getStarredEmail(id: string, opts?: QueryOptions): Promise<StarredEmailDetail> {
+    return dataCache.getOrFetch(
+      `starredDetail:${id}`,
+      async () => {
+        if (isDemoMode()) return demoBackend.getStarredEmail(id)
+        const d = await apiFetch<{ email?: StarredEmailDetail } & StarredEmailDetail>(
+          `/api/starred-emails/${id}`
+        )
+        return d.email || d
+      },
+      { ttlMs: 300_000, tags: ['starred'], force: opts?.force }
+    )
+  },
+
+  async removeStarredEmail(id: string): Promise<void> {
+    if (isDemoMode()) await demoBackend.removeStarredEmail(id)
+    else await apiFetch(`/api/starred-emails/${id}`, { method: 'DELETE' })
+    dataCache.invalidate(['starred', 'emails', 'retained'])
   },
 
   admin: {
@@ -615,6 +660,20 @@ export const api = {
         },
         { ttlMs: 300_000, tags: ['retained'], force: opts?.force }
       )
+    },
+
+    async toggleRetainedMailStar(id: string, starred: boolean): Promise<RetainedMailDetail> {
+      const res = isDemoMode()
+        ? await demoBackend.admin.toggleRetainedMailStar(id, starred)
+        : await apiFetch<{ retained_mail?: RetainedMailDetail } & RetainedMailDetail>(
+            `/api/admin/retained-mails/${id}/star`,
+            {
+              method: 'PUT',
+              body: JSON.stringify({ starred }),
+            }
+          ).then((d) => d.retained_mail || d)
+      dataCache.invalidate(['retained', 'starred'])
+      return res
     },
 
     async deleteRetainedMail(id: string): Promise<void> {
