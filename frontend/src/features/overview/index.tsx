@@ -7,6 +7,7 @@ import {
   Clock,
   Globe,
   Inbox,
+  KeyRound,
   Mail,
   Pin,
   RefreshCw,
@@ -441,9 +442,13 @@ export function OverviewPage() {
               <Globe className='size-3.5' />
               接入域名
             </Button>
+            <Button variant='ghost' size='sm' className='h-7 px-2.5 text-xs' onClick={() => navigate('/api-keys')}>
+              <KeyRound className='size-3.5' />
+              API 密钥
+            </Button>
             <Button variant='ghost' size='sm' className='h-7 px-2.5 text-xs' onClick={() => navigate('/api-docs')}>
               <BookOpen className='size-3.5' />
-              API 与密钥
+              API 文档
             </Button>
             {isAdmin && (
               <>

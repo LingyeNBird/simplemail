@@ -1,33 +1,30 @@
 import * as React from 'react'
-import { Check, Copy, Eye, EyeOff, Globe, KeyRound, Loader2, Plus, Terminal, Trash2 } from 'lucide-react'
-import { toast } from 'sonner'
+import { useNavigate } from 'react-router-dom'
+import { Check, Copy, KeyRound, Sparkles, Terminal } from 'lucide-react'
 import { useAuth } from '@/context/auth-context'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
-import { api } from '@/lib/api'
-import { formatDateTime } from '@/lib/utils'
-import type { APIKeyItem, Domain } from '@/types/api'
-import { CreateApiKeyDialog } from '@/components/create-api-key-dialog'
-import { usePageSync } from '@/components/layout/keep-alive-pages'
+import { buildSimpleMailSkill } from '@/features/api-docs/build-skill'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
 type CodeLang = 'curl' | 'python' | 'javascript'
+type EndpointGroup = '认证与密钥' | '临时邮箱' | '收件箱邮件' | '域名池' | '管理后台' | '自动化脚本'
+
+const ENDPOINT_GROUPS: EndpointGroup[] = [
+  '认证与密钥',
+  '临时邮箱',
+  '收件箱邮件',
+  '域名池',
+  '管理后台',
+  '自动化脚本',
+]
 
 interface EndpointDoc {
   id: string
+  group: EndpointGroup
   method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'SCRIPT'
   path: string
   title: string
@@ -47,6 +44,7 @@ const METHOD_STYLE: Record<EndpointDoc['method'], string> = {
 const ENDPOINTS: EndpointDoc[] = [
   {
     id: 'auth',
+    group: '认证与密钥',
     method: 'GET',
     path: '/api/me',
     title: '验证身份与当前账号',
@@ -59,6 +57,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'my-keys',
+    group: '认证与密钥',
     method: 'POST',
     path: '/api/keys',
     title: '创建多密钥（支持只读与域名子集）',
@@ -71,6 +70,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'create-mailbox',
+    group: '临时邮箱',
     method: 'POST',
     path: '/api/mailboxes',
     title: '创建临时邮箱',
@@ -83,6 +83,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'list-mailboxes',
+    group: '临时邮箱',
     method: 'GET',
     path: '/api/mailboxes',
     title: '获取邮箱列表',
@@ -95,6 +96,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'renew-mailbox',
+    group: '临时邮箱',
     method: 'PUT',
     path: '/api/mailboxes/:id/renew',
     title: '续期已过期邮箱',
@@ -107,6 +109,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'pin-mailbox',
+    group: '临时邮箱',
     method: 'PUT',
     path: '/api/mailboxes/:id/pin',
     title: '固定 / 取消永久邮箱',
@@ -119,6 +122,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'remark-mailbox',
+    group: '临时邮箱',
     method: 'PUT',
     path: '/api/mailboxes/:id/remark',
     title: '更新邮箱备注',
@@ -131,6 +135,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'delete-mailbox',
+    group: '临时邮箱',
     method: 'DELETE',
     path: '/api/mailboxes/:id',
     title: '删除邮箱',
@@ -143,6 +148,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'list-emails',
+    group: '收件箱邮件',
     method: 'GET',
     path: '/api/mailboxes/:id/emails',
     title: '获取邮箱收件列表',
@@ -155,6 +161,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'get-email',
+    group: '收件箱邮件',
     method: 'GET',
     path: '/api/mailboxes/:id/emails/:email_id',
     title: '读取邮件完整内容',
@@ -167,6 +174,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'star-email',
+    group: '收件箱邮件',
     method: 'PUT',
     path: '/api/mailboxes/:id/emails/:email_id/star',
     title: '收藏 / 取消收藏邮件',
@@ -179,6 +187,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'delete-email',
+    group: '收件箱邮件',
     method: 'DELETE',
     path: '/api/mailboxes/:id/emails/:email_id',
     title: '删除单封邮件',
@@ -191,6 +200,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'list-domains',
+    group: '域名池',
     method: 'GET',
     path: '/api/domains',
     title: '获取域名池列表',
@@ -203,6 +213,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'domain-status',
+    group: '域名池',
     method: 'GET',
     path: '/api/domains/:id/status',
     title: '查询域名 MX 验证状态',
@@ -215,6 +226,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'admin-account-update',
+    group: '管理后台',
     method: 'PUT',
     path: '/api/admin/accounts/:id',
     title: '配置账户域名授权、配额与角色',
@@ -228,6 +240,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'admin-domain-groups',
+    group: '管理后台',
     method: 'POST',
     path: '/api/admin/domain-groups',
     title: '管理域名分组',
@@ -241,6 +254,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'cf-create',
+    group: '管理后台',
     method: 'POST',
     path: '/api/admin/domains/cf-create',
     title: 'Cloudflare 自动创建子域名',
@@ -254,6 +268,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'toggle-domain',
+    group: '管理后台',
     method: 'PUT',
     path: '/api/admin/domains/:id/toggle',
     title: '启用 / 停用域名',
@@ -267,6 +282,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'retained-mails',
+    group: '管理后台',
     method: 'GET',
     path: '/api/admin/retained-mails',
     title: '查看留存邮件列表',
@@ -280,6 +296,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'retained-mail-detail',
+    group: '管理后台',
     method: 'GET',
     path: '/api/admin/retained-mails/:id',
     title: '获取留存邮件详情',
@@ -293,6 +310,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'e2e-automation',
+    group: '自动化脚本',
     method: 'SCRIPT',
     path: '创建 → 轮询收件 → 读取 → 清理',
     title: '完整自动化流程示例',
@@ -305,6 +323,7 @@ const ENDPOINTS: EndpointDoc[] = [
   },
   {
     id: 'load-test',
+    group: '自动化脚本',
     method: 'SCRIPT',
     path: 'wrk / k6 / Locust',
     title: '并发压测示例',
@@ -318,259 +337,103 @@ const ENDPOINTS: EndpointDoc[] = [
 ]
 
 export function ApiDocsPage() {
-  const { apiKey, account } = useAuth()
-  const isReadOnlyKey = account?.current_key?.scope === 'read_only'
-  const [keys, setKeys] = React.useState<APIKeyItem[]>([])
-  const [domains, setDomains] = React.useState<Domain[]>([])
-  const [loadingKeys, setLoadingKeys] = React.useState(true)
-  const [revealedIds, setRevealedIds] = React.useState<Record<string, boolean>>({})
-  const [createKeyOpen, setCreateKeyOpen] = React.useState(false)
-  const [revokeTarget, setRevokeTarget] = React.useState<APIKeyItem | null>(null)
+  const { apiKey } = useAuth()
+  const navigate = useNavigate()
   const [lang, setLang] = React.useState<CodeLang>('curl')
   const { copiedId, copy } = useCopyFeedback()
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://your-host'
   const displayKey = apiKey || 'YOUR_API_KEY'
 
-  const loadKeyData = React.useCallback(async (force = false) => {
-    try {
-      const [keyList, domList] = await Promise.all([
-        api.listKeys({ force }),
-        api.listDomains({ force }),
-      ])
-      setKeys(keyList)
-      setDomains(domList)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '加载密钥列表失败')
-    } finally {
-      setLoadingKeys(false)
-    }
-  }, [])
-
-  React.useEffect(() => {
-    loadKeyData()
-  }, [loadKeyData])
-
-  usePageSync(['keys', 'domains'], () => {
-    loadKeyData(false)
-  })
-
-  const domainMap = React.useMemo(() => {
-    const m = new Map<number, string>()
-    for (const d of domains) m.set(d.id, d.domain)
-    return m
-  }, [domains])
-
   const handleCopy = async (text: string, id: string, label = '已复制到剪贴板') => {
     await copy(text, id, label)
-  }
-
-  const handleRevokeKey = async () => {
-    if (!revokeTarget) return
-    const target = revokeTarget
-    setRevokeTarget(null)
-    try {
-      await api.deleteKey(target.id)
-      setKeys((prev) => prev.filter((k) => k.id !== target.id))
-      toast.success(`密钥「${target.name}」已吊销`)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '吊销密钥失败')
-    }
   }
 
   return (
     <PageShell>
       <PageHeader
-        title='API 与密钥'
-        description='管理账户下的多个 API 密钥，并使用代码示例自动化收发验证。'
+        title='API 文档'
+        description='查看接口规范与多语言调用示例，所有代码已自动注入当前登录密钥。'
         actions={
-          <div className='bg-muted inline-flex w-fit items-center rounded-lg p-1'>
-            {(['curl', 'python', 'javascript'] as const).map((item) => (
-              <button
-                key={item}
-                type='button'
-                onClick={() => setLang(item)}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition-all ${
-                  lang === item
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {item === 'curl' ? 'cURL' : item === 'python' ? 'Python' : 'JavaScript'}
-              </button>
-            ))}
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 text-xs'
+              onClick={() =>
+                handleCopy(
+                  buildSimpleMailSkill(baseUrl),
+                  'copy-skill',
+                  'AI Skill（完整 API 文档）已复制到剪贴板'
+                )
+              }
+            >
+              {copiedId === 'copy-skill' ? (
+                <Check className='size-3.5 text-success' />
+              ) : (
+                <Sparkles className='size-3.5 text-primary' />
+              )}
+              {copiedId === 'copy-skill' ? '已复制 Skill' : '复制 Skill'}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 text-xs'
+              onClick={() => navigate('/api-keys')}
+            >
+              <KeyRound className='size-3.5' />
+              管理密钥
+            </Button>
+            <div className='bg-muted inline-flex w-fit items-center rounded-lg p-1'>
+              {(['curl', 'python', 'javascript'] as const).map((item) => (
+                <button
+                  key={item}
+                  type='button'
+                  onClick={() => setLang(item)}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-all ${
+                    lang === item
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {item === 'curl' ? 'cURL' : item === 'python' ? 'Python' : 'JavaScript'}
+                </button>
+              ))}
+            </div>
           </div>
         }
       />
 
-      {/* Multi-API-Key Vault Card (bounded height so growing keys never push API docs down) */}
-      <Card>
-        <CardHeader className='pb-3'>
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <div>
-              <CardTitle className='flex items-center gap-2 text-base'>
-                <KeyRound className='size-4 text-primary' />
-                我的 API 密钥
-                <Badge variant='secondary' className='font-mono text-[11px]'>
-                  {keys.length}
-                </Badge>
-              </CardTitle>
-              <CardDescription className='mt-1'>
-                可为不同脚本或设备签发独立密钥，支持只读权限、限定域名子集与有效期。下方示例自动注入当前登录密钥。
-              </CardDescription>
-            </div>
-            <Button
-              size='sm'
-              disabled={isReadOnlyKey}
-              onClick={() => setCreateKeyOpen(true)}
-              title={isReadOnlyKey ? '只读密钥无法签发新密钥' : undefined}
-            >
-              <Plus className='size-4' />
-              创建新密钥
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {loadingKeys ? (
-            <div className='flex items-center justify-center py-8'>
-              <Loader2 className='size-5 animate-spin text-muted-foreground' />
-            </div>
-          ) : keys.length === 0 ? (
-            <div className='bg-muted/40 flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5'>
-              <code className='font-mono text-sm text-foreground break-all'>
-                {`${displayKey.slice(0, 10)}${'•'.repeat(20)}`}
-              </code>
-              <Button
-                size='sm'
-                variant='outline'
-                className='h-8 px-2.5 text-xs'
-                onClick={() => handleCopy(displayKey, 'vault-key', 'API Key 已复制')}
-              >
-                <Copy className='size-3.5' />
-                复制当前密钥
-              </Button>
-            </div>
-          ) : (
-            <div className='max-h-[340px] divide-y overflow-y-auto rounded-lg border'>
-              {keys.map((k) => {
-                const isCurrent = k.key_value === apiKey || k.id === account?.current_key?.id
-                const revealed = Boolean(revealedIds[k.id])
-                const expired = Boolean(k.expires_at && new Date(k.expires_at).getTime() <= Date.now())
-                const domIds = k.allowed_domain_ids || []
-                const domNames = domIds.map((id) => domainMap.get(id) || `#${id}`)
-                return (
-                  <div
-                    key={k.id}
-                    className='flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between'
-                  >
-                    <div className='min-w-0 space-y-1'>
-                      <div className='flex flex-wrap items-center gap-1.5'>
-                        <span className='text-sm font-medium text-foreground'>{k.name || 'API 密钥'}</span>
-                        {isCurrent && (
-                          <Badge variant='info' className='text-[10px]'>
-                            当前使用
-                          </Badge>
-                        )}
-                        <Badge
-                          variant={k.scope === 'read_only' ? 'warning' : 'secondary'}
-                          className='text-[10px]'
-                        >
-                          {k.scope === 'read_only' ? '仅只读' : '读写'}
-                        </Badge>
-                        {domIds.length > 0 ? (
-                          <Badge
-                            variant='outline'
-                            className='gap-1 text-[10px]'
-                            title={domNames.join(', ')}
-                          >
-                            <Globe className='size-2.5' />
-                            限 {domIds.length === 1 ? domNames[0] : `${domIds.length} 个域名`}
-                          </Badge>
-                        ) : (
-                          <span className='text-[11px] text-muted-foreground'>全部可用域名</span>
-                        )}
-                        {k.expires_at && (
-                          <Badge variant={expired ? 'destructive' : 'outline'} className='text-[10px]'>
-                            {expired ? '已过期' : `至 ${formatDateTime(k.expires_at)}`}
-                          </Badge>
-                        )}
-                      </div>
-                      <code className='block truncate font-mono text-xs text-muted-foreground'>
-                        {revealed ? k.key_value : `${k.key_value.slice(0, 12)}${'•'.repeat(16)}`}
-                      </code>
-                    </div>
-
-                    <div className='flex shrink-0 items-center gap-1'>
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        className='h-7 px-2 text-xs'
-                        onClick={() =>
-                          setRevealedIds((prev) => ({ ...prev, [k.id]: !prev[k.id] }))
-                        }
-                      >
-                        {revealed ? <EyeOff className='size-3.5' /> : <Eye className='size-3.5' />}
-                        {revealed ? '隐藏' : '显示'}
-                      </Button>
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        className='h-7 px-2 text-xs'
-                        onClick={() => handleCopy(k.key_value, `key-${k.id}`, 'API Key 已复制')}
-                      >
-                        {copiedId === `key-${k.id}` ? (
-                          <Check className='size-3.5 text-success' />
-                        ) : (
-                          <Copy className='size-3.5' />
-                        )}
-                        复制
-                      </Button>
-                      <Button
-                        size='icon-sm'
-                        variant='ghost'
-                        className='text-muted-foreground hover:text-destructive size-7'
-                        disabled={isReadOnlyKey || isCurrent || keys.length <= 1}
-                        title={
-                          isReadOnlyKey
-                            ? '只读密钥无法吊销密钥'
-                            : isCurrent
-                              ? '无法吊销当前正在登录使用的密钥'
-                              : keys.length <= 1
-                                ? '至少保留 1 个密钥'
-                                : '吊销此密钥'
-                        }
-                        onClick={() => setRevokeTarget(k)}
-                      >
-                        <Trash2 className='size-3.5' />
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
       {/* Two-Column API Reference */}
-      <div className='grid gap-6 lg:grid-cols-[230px_minmax(0,1fr)]'>
+      <div className='grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]'>
         <aside className='hidden lg:block'>
-          <div className='sticky top-18 space-y-1'>
-            <div className='px-2 pb-1.5 text-xs font-medium text-muted-foreground'>接口目录</div>
-            {ENDPOINTS.map((ep) => (
-              <a
-                key={ep.id}
-                href={`#ep-${ep.id}`}
-                className='hover:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors'
-              >
-                <span
-                  className={`inline-flex w-11 justify-center rounded border px-1 py-0.5 font-mono text-[10px] font-semibold ${METHOD_STYLE[ep.method]}`}
-                >
-                  {ep.method}
-                </span>
-                <span className='truncate text-foreground/90'>{ep.title}</span>
-              </a>
-            ))}
+          <div className='sticky top-18 max-h-[calc(100vh-8rem)] space-y-4 overflow-y-auto pr-1'>
+            {ENDPOINT_GROUPS.map((groupName) => {
+              const items = ENDPOINTS.filter((ep) => ep.group === groupName)
+              if (items.length === 0) return null
+              return (
+                <div key={groupName} className='space-y-1'>
+                  <div className='px-2 pb-1 text-[11px] font-medium text-muted-foreground'>
+                    {groupName}
+                  </div>
+                  {items.map((ep) => (
+                    <a
+                      key={ep.id}
+                      href={`#ep-${ep.id}`}
+                      title={ep.title}
+                      className='hover:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors'
+                    >
+                      <span
+                        className={`inline-flex w-13 shrink-0 justify-center rounded border px-1 py-0.5 font-mono text-[10px] font-semibold ${METHOD_STYLE[ep.method]}`}
+                      >
+                        {ep.method}
+                      </span>
+                      <span className='min-w-0 truncate text-foreground/90'>{ep.title}</span>
+                    </a>
+                  ))}
+                </div>
+              )
+            })}
           </div>
         </aside>
 
@@ -623,37 +486,6 @@ export function ApiDocsPage() {
           })}
         </div>
       </div>
-
-      <CreateApiKeyDialog
-        open={createKeyOpen}
-        onOpenChange={setCreateKeyOpen}
-        availableDomains={domains}
-        onSubmit={async (input) => {
-          const created = await api.createKey(input)
-          setKeys((prev) => [...prev, created])
-          return created
-        }}
-      />
-
-      <AlertDialog open={Boolean(revokeTarget)} onOpenChange={(o) => !o && setRevokeTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>吊销密钥「{revokeTarget?.name}」？</AlertDialogTitle>
-            <AlertDialogDescription>
-              吊销后使用该密钥的所有脚本和客户端将立即失效，此操作不可撤销。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              onClick={handleRevokeKey}
-            >
-              确认吊销
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </PageShell>
   )
 }

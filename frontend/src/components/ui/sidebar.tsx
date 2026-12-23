@@ -277,14 +277,28 @@ function Sidebar({
             resetWidth()
             if (!open) setOpen(true)
           }}
-          className='group/resize absolute inset-y-2 -right-1 z-30 flex w-2.5 cursor-col-resize items-center justify-center'
+          className={cn(
+            'group/resize absolute -right-1.5 z-30 w-3 cursor-col-resize',
+            variant === 'inset' ? 'inset-y-2' : 'inset-y-0 flex items-center justify-center'
+          )}
         >
-          <div
-            className={cn(
-              'h-full w-0.5 rounded-full transition-colors duration-150',
-              isResizing ? 'bg-primary/80' : 'bg-transparent group-hover/resize:bg-primary/50'
-            )}
-          />
+          {variant === 'inset' ? (
+            <div
+              className={cn(
+                'pointer-events-none absolute inset-y-0 left-1.5 w-4 rounded-l-xl border-y-2 border-l-2 transition-colors duration-150 [mask-image:linear-gradient(to_right,black_70%,transparent_100%)]',
+                isResizing
+                  ? 'border-primary/85'
+                  : 'border-transparent group-hover/resize:border-primary/60'
+              )}
+            />
+          ) : (
+            <div
+              className={cn(
+                'h-full w-0.5 rounded-full transition-colors duration-150',
+                isResizing ? 'bg-primary/80' : 'bg-transparent group-hover/resize:bg-primary/50'
+              )}
+            />
+          )}
         </div>
       </div>
     </div>

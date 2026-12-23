@@ -4,6 +4,7 @@ import {
   BookOpen,
   Globe,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   Settings,
   Users,
@@ -12,6 +13,23 @@ import {
 export const APP_NAME = 'Simple Mail'
 export const GITHUB_REPO_URL = 'https://github.com/LingyeNBird/simplemail'
 export const GITHUB_REPO_SLUG = 'LingyeNBird/simplemail'
+export const UPSTREAM_REPO_URL = 'https://github.com/123nhh/tempmail'
+export const UPSTREAM_REPO_SLUG = '123nhh/tempmail'
+
+export const SIDEBAR_REPO_LINKS = [
+  {
+    id: 'current',
+    label: '此项目',
+    slug: GITHUB_REPO_SLUG,
+    url: GITHUB_REPO_URL,
+  },
+  {
+    id: 'upstream',
+    label: '原项目',
+    slug: UPSTREAM_REPO_SLUG,
+    url: UPSTREAM_REPO_URL,
+  },
+] as const
 
 export function resolveSiteTitle(raw?: string | null): string {
   const trimmed = raw?.trim()
@@ -57,7 +75,14 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
     icon: Globe,
   },
   {
-    title: 'API 与密钥',
+    title: 'API 密钥',
+    url: '/api-keys',
+    group: 'workspace',
+    groupLabel: '工作台',
+    icon: KeyRound,
+  },
+  {
+    title: 'API 文档',
     url: '/api-docs',
     group: 'workspace',
     groupLabel: '工作台',

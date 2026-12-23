@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { Copy, KeyRound, LogOut, Shield, User as UserIcon } from 'lucide-react'
+import { BookOpen, Copy, KeyRound, LogOut, Shield, User as UserIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/context/auth-context'
 import { copyToClipboard } from '@/lib/utils'
@@ -77,9 +77,13 @@ export function ProfileDropdown() {
             <Copy className='size-4' />
             <span>复制 API Key</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => navigate('/api-docs')}>
+          <DropdownMenuItem onClick={() => navigate('/api-keys')}>
             <KeyRound className='size-4' />
-            <span>密钥与 API 文档</span>
+            <span>API 密钥管理</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => navigate('/api-docs')}>
+            <BookOpen className='size-4' />
+            <span>API 文档</span>
           </DropdownMenuItem>
           {demo && (
             <DropdownMenuItem onClick={handleSwitchDemoRole}>

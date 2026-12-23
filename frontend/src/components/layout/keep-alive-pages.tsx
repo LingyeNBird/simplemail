@@ -7,6 +7,7 @@ import { AdminAccountsPage } from '@/features/admin/accounts'
 import { AdminRetainedMailsPage } from '@/features/admin/retained-mails'
 import { AdminSettingsPage } from '@/features/admin/settings'
 import { ApiDocsPage } from '@/features/api-docs'
+import { ApiKeysPage } from '@/features/api-keys'
 import { DomainsPage } from '@/features/domains'
 import { OverviewPage } from '@/features/overview'
 import { WorkspacePage } from '@/features/workspace'
@@ -80,6 +81,7 @@ const ROUTES: KeepAliveRouteConfig[] = [
   { path: '/', component: WorkspacePage, scrollable: false },
   { path: '/overview', component: OverviewPage, scrollable: true },
   { path: '/domains', component: DomainsPage, scrollable: true },
+  { path: '/api-keys', component: ApiKeysPage, scrollable: true },
   { path: '/api-docs', component: ApiDocsPage, scrollable: true },
   { path: '/admin/accounts', component: AdminAccountsPage, adminOnly: true, scrollable: true },
   { path: '/admin/retained-mails', component: AdminRetainedMailsPage, adminOnly: true, scrollable: true },

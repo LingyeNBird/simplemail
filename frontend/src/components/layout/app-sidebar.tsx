@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowUpRight,
   ChevronsUpDown,
+  GitFork,
   KeyRound,
   LogOut,
   ShieldCheck,
@@ -9,8 +10,7 @@ import {
 import { toast } from 'sonner'
 import {
   APP_NAV_ITEMS,
-  GITHUB_REPO_SLUG,
-  GITHUB_REPO_URL,
+  SIDEBAR_REPO_LINKS,
   resolveSiteTitle,
 } from '@/config/navigation'
 import { useAuth } from '@/context/auth-context'
@@ -146,27 +146,31 @@ export function AppSidebar({ pendingDomainsCount = 0 }: { pendingDomainsCount?: 
 
       <SidebarFooter>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              asChild
-              size='lg'
-              tooltip={`GitHub · ${GITHUB_REPO_SLUG}`}
-              className='group/gh text-sidebar-foreground/85 hover:text-sidebar-accent-foreground'
-            >
-              <a href={GITHUB_REPO_URL} target='_blank' rel='noopener noreferrer'>
-                <div className='bg-muted/60 flex size-7 shrink-0 items-center justify-center rounded-md border'>
-                  <GitHubMark className='size-4' />
-                </div>
-                <div className='grid flex-1 text-left text-xs leading-tight group-data-[collapsible=icon]:hidden'>
-                  <span className='truncate font-medium'>GitHub</span>
-                  <span className='truncate text-[11px] text-muted-foreground'>
-                    {GITHUB_REPO_SLUG}
-                  </span>
-                </div>
-                <ArrowUpRight className='ml-auto size-3.5 text-muted-foreground transition-transform group-hover/gh:translate-x-0.5 group-hover/gh:-translate-y-0.5 group-data-[collapsible=icon]:hidden' />
-              </a>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {SIDEBAR_REPO_LINKS.map((repo) => (
+            <SidebarMenuItem key={repo.id}>
+              <SidebarMenuButton
+                asChild
+                size='lg'
+                tooltip={`${repo.label} · ${repo.slug}`}
+                className='group/gh text-sidebar-foreground/85 hover:text-sidebar-accent-foreground'
+              >
+                <a href={repo.url} target='_blank' rel='noopener noreferrer'>
+                  <div className='bg-muted/60 flex size-7 shrink-0 items-center justify-center rounded-md border'>
+                    {repo.id === 'upstream' ? (
+                      <GitFork className='size-3.5' />
+                    ) : (
+                      <GitHubMark className='size-4' />
+                    )}
+                  </div>
+                  <div className='grid flex-1 text-left text-xs leading-tight group-data-[collapsible=icon]:hidden'>
+                    <span className='truncate font-medium'>{repo.label}</span>
+                    <span className='truncate text-[11px] text-muted-foreground'>{repo.slug}</span>
+                  </div>
+                  <ArrowUpRight className='ml-auto size-3.5 text-muted-foreground transition-transform group-hover/gh:translate-x-0.5 group-hover/gh:-translate-y-0.5 group-data-[collapsible=icon]:hidden' />
+                </a>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))}
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
