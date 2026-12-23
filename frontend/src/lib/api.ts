@@ -1,3 +1,4 @@
+import { dataCache } from '@/lib/cache'
 import { demoBackend } from '@/lib/demo-store'
 import type {
   Account,
@@ -18,6 +19,10 @@ import type {
 
 const API_KEY_STORAGE = 'tm_apikey'
 const DEMO_MODE_STORAGE = 'tm_demo_mode'
+
+export interface QueryOptions {
+  force?: boolean
+}
 
 export function isDemoMode(): boolean {
   try {
@@ -84,29 +89,35 @@ export async function checkBackendAvailable(): Promise<boolean> {
 }
 
 export const api = {
-  async publicSettings(): Promise<PublicSettings> {
-    if (isDemoMode()) return demoBackend.getPublicSettings()
-    const res = await fetch('/public/settings')
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const d = await res.json()
-    return {
-      registration_open: d.registration_open === true || d.registration_open === 'true',
-      site_title: d.site_title || 'Simple Mail',
-      smtp_server_ip: d.smtp_server_ip || '',
-      announcement: d.announcement || '',
-      privacy_block_remote_images:
-        d.privacy_block_remote_images === undefined
-          ? true
-          : d.privacy_block_remote_images === true || d.privacy_block_remote_images === 'true',
-      privacy_strip_tracking_params:
-        d.privacy_strip_tracking_params === undefined
-          ? true
-          : d.privacy_strip_tracking_params === true || d.privacy_strip_tracking_params === 'true',
-      privacy_strict_sandbox:
-        d.privacy_strict_sandbox === undefined
-          ? true
-          : d.privacy_strict_sandbox === true || d.privacy_strict_sandbox === 'true',
-    }
+  async publicSettings(opts?: QueryOptions): Promise<PublicSettings> {
+    return dataCache.getOrFetch(
+      'publicSettings',
+      async () => {
+        if (isDemoMode()) return demoBackend.getPublicSettings()
+        const res = await fetch('/public/settings')
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const d = await res.json()
+        return {
+          registration_open: d.registration_open === true || d.registration_open === 'true',
+          site_title: d.site_title || 'Simple Mail',
+          smtp_server_ip: d.smtp_server_ip || '',
+          announcement: d.announcement || '',
+          privacy_block_remote_images:
+            d.privacy_block_remote_images === undefined
+              ? true
+              : d.privacy_block_remote_images === true || d.privacy_block_remote_images === 'true',
+          privacy_strip_tracking_params:
+            d.privacy_strip_tracking_params === undefined
+              ? true
+              : d.privacy_strip_tracking_params === true || d.privacy_strip_tracking_params === 'true',
+          privacy_strict_sandbox:
+            d.privacy_strict_sandbox === undefined
+              ? true
+              : d.privacy_strict_sandbox === true || d.privacy_strict_sandbox === 'true',
+        }
+      },
+      { ttlMs: 120_000, tags: ['settings'], force: opts?.force }
+    )
   },
 
   async register(body: { username: string }): Promise<{ id: string; username: string; api_key: string; message?: string }> {
@@ -119,15 +130,27 @@ export const api = {
     return apiFetch<Account>('/api/me', {}, overrideKey)
   },
 
-  async stats(): Promise<Stats> {
-    if (isDemoMode()) return demoBackend.stats()
-    return apiFetch<Stats>('/api/stats')
+  async stats(opts?: QueryOptions): Promise<Stats> {
+    return dataCache.getOrFetch(
+      'stats',
+      async () => {
+        if (isDemoMode()) return demoBackend.stats()
+        return apiFetch<Stats>('/api/stats')
+      },
+      { ttlMs: 30_000, tags: ['stats'], force: opts?.force }
+    )
   },
 
-  async listDomains(): Promise<Domain[]> {
-    if (isDemoMode()) return demoBackend.listDomains()
-    const d = await apiFetch<Domain[] | { domains: Domain[] }>('/api/domains')
-    return Array.isArray(d) ? d : d.domains || []
+  async listDomains(opts?: QueryOptions): Promise<Domain[]> {
+    return dataCache.getOrFetch(
+      'domains',
+      async () => {
+        if (isDemoMode()) return demoBackend.listDomains()
+        const d = await apiFetch<Domain[] | { domains: Domain[] }>('/api/domains')
+        return Array.isArray(d) ? d : d.domains || []
+      },
+      { ttlMs: 60_000, tags: ['domains'], force: opts?.force }
+    )
   },
 
   async getDomainStatus(id: number): Promise<Domain> {
@@ -136,214 +159,323 @@ export const api = {
   },
 
   async submitDomain(body: { domain: string; hostname?: string }): Promise<MXRegisterResponse> {
-    if (isDemoMode()) return demoBackend.submitDomain(body)
-    return apiFetch<MXRegisterResponse>('/api/domains/submit', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    })
+    const res = isDemoMode()
+      ? await demoBackend.submitDomain(body)
+      : await apiFetch<MXRegisterResponse>('/api/domains/submit', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        })
+    dataCache.invalidate(['domains', 'stats'])
+    return res
   },
 
-  async listMailboxes(page = 1, size = 100): Promise<Mailbox[]> {
-    if (isDemoMode()) return demoBackend.listMailboxes()
-    const d = await apiFetch<Mailbox[] | PaginatedList<Mailbox>>(`/api/mailboxes?page=${page}&size=${size}`)
-    return Array.isArray(d) ? d : d.data || []
+  async listMailboxes(page = 1, size = 100, opts?: QueryOptions): Promise<Mailbox[]> {
+    return dataCache.getOrFetch(
+      `mailboxes:${page}:${size}`,
+      async () => {
+        if (isDemoMode()) return demoBackend.listMailboxes()
+        const d = await apiFetch<Mailbox[] | PaginatedList<Mailbox>>(`/api/mailboxes?page=${page}&size=${size}`)
+        return Array.isArray(d) ? d : d.data || []
+      },
+      { ttlMs: 45_000, tags: ['mailboxes'], force: opts?.force }
+    )
   },
 
   async createMailbox(body?: { address?: string; domain?: string; remark?: string }): Promise<Mailbox> {
-    if (isDemoMode()) return demoBackend.createMailbox(body)
-    const d = await apiFetch<{ mailbox?: Mailbox } & Mailbox>('/api/mailboxes', {
-      method: 'POST',
-      body: JSON.stringify(body || {}),
-    })
-    return d.mailbox || d
+    const res = isDemoMode()
+      ? await demoBackend.createMailbox(body)
+      : await apiFetch<{ mailbox?: Mailbox } & Mailbox>('/api/mailboxes', {
+          method: 'POST',
+          body: JSON.stringify(body || {}),
+        }).then((d) => d.mailbox || d)
+    dataCache.invalidate(['mailboxes', 'stats'])
+    return res
   },
 
   async deleteMailbox(id: string): Promise<void> {
-    if (isDemoMode()) return demoBackend.deleteMailbox(id)
-    await apiFetch(`/api/mailboxes/${id}`, { method: 'DELETE' })
+    if (isDemoMode()) await demoBackend.deleteMailbox(id)
+    else await apiFetch(`/api/mailboxes/${id}`, { method: 'DELETE' })
+    dataCache.invalidateKeyPrefix(`emails:${id}`)
+    dataCache.invalidateKeyPrefix(`email:${id}:`)
+    dataCache.invalidate(['mailboxes', 'stats'])
   },
 
   async renewMailbox(id: string, minutes: number): Promise<Mailbox> {
-    if (isDemoMode()) return demoBackend.renewMailbox(id, minutes)
-    const d = await apiFetch<{ mailbox?: Mailbox } & Mailbox>(`/api/mailboxes/${id}/renew`, {
-      method: 'PUT',
-      body: JSON.stringify({ minutes }),
-    })
-    return d.mailbox || d
+    const res = isDemoMode()
+      ? await demoBackend.renewMailbox(id, minutes)
+      : await apiFetch<{ mailbox?: Mailbox } & Mailbox>(`/api/mailboxes/${id}/renew`, {
+          method: 'PUT',
+          body: JSON.stringify({ minutes }),
+        }).then((d) => d.mailbox || d)
+    dataCache.invalidate(['mailboxes', 'stats'])
+    return res
   },
 
   async updateMailboxRemark(id: string, remark: string): Promise<Mailbox> {
-    if (isDemoMode()) return demoBackend.updateMailboxRemark(id, remark)
-    const d = await apiFetch<{ mailbox?: Mailbox } & Mailbox>(`/api/mailboxes/${id}/remark`, {
-      method: 'PUT',
-      body: JSON.stringify({ remark }),
-    })
-    return d.mailbox || d
+    const res = isDemoMode()
+      ? await demoBackend.updateMailboxRemark(id, remark)
+      : await apiFetch<{ mailbox?: Mailbox } & Mailbox>(`/api/mailboxes/${id}/remark`, {
+          method: 'PUT',
+          body: JSON.stringify({ remark }),
+        }).then((d) => d.mailbox || d)
+    dataCache.invalidate('mailboxes')
+    return res
   },
 
   async pinMailbox(id: string, pinned: boolean): Promise<Mailbox> {
-    if (isDemoMode()) return demoBackend.pinMailbox(id, pinned)
-    const d = await apiFetch<{ mailbox?: Mailbox } & Mailbox>(`/api/mailboxes/${id}/pin`, {
-      method: 'PUT',
-      body: JSON.stringify({ pinned }),
-    })
-    return d.mailbox || d
+    const res = isDemoMode()
+      ? await demoBackend.pinMailbox(id, pinned)
+      : await apiFetch<{ mailbox?: Mailbox } & Mailbox>(`/api/mailboxes/${id}/pin`, {
+          method: 'PUT',
+          body: JSON.stringify({ pinned }),
+        }).then((d) => d.mailbox || d)
+    dataCache.invalidate(['mailboxes', 'stats'])
+    return res
   },
 
-  async listEmails(mailboxId: string, page = 1, size = 50): Promise<EmailSummary[]> {
-    if (isDemoMode()) return demoBackend.listEmails(mailboxId)
-    const d = await apiFetch<EmailSummary[] | PaginatedList<EmailSummary>>(
-      `/api/mailboxes/${mailboxId}/emails?page=${page}&size=${size}`
+  async listEmails(mailboxId: string, page = 1, size = 50, opts?: QueryOptions): Promise<EmailSummary[]> {
+    return dataCache.getOrFetch(
+      `emails:${mailboxId}:${page}:${size}`,
+      async () => {
+        if (isDemoMode()) return demoBackend.listEmails(mailboxId)
+        const d = await apiFetch<EmailSummary[] | PaginatedList<EmailSummary>>(
+          `/api/mailboxes/${mailboxId}/emails?page=${page}&size=${size}`
+        )
+        return Array.isArray(d) ? d : d.data || []
+      },
+      { ttlMs: 15_000, tags: ['emails'], force: opts?.force }
     )
-    return Array.isArray(d) ? d : d.data || []
   },
 
-  async getEmail(mailboxId: string, emailId: string): Promise<EmailDetail> {
-    if (isDemoMode()) return demoBackend.getEmail(mailboxId, emailId)
-    const d = await apiFetch<{ email?: EmailDetail } & EmailDetail>(
-      `/api/mailboxes/${mailboxId}/emails/${emailId}`
+  async getEmail(mailboxId: string, emailId: string, opts?: QueryOptions): Promise<EmailDetail> {
+    return dataCache.getOrFetch(
+      `email:${mailboxId}:${emailId}`,
+      async () => {
+        if (isDemoMode()) return demoBackend.getEmail(mailboxId, emailId)
+        const d = await apiFetch<{ email?: EmailDetail } & EmailDetail>(
+          `/api/mailboxes/${mailboxId}/emails/${emailId}`
+        )
+        return d.email || d
+      },
+      { ttlMs: 300_000, tags: ['emails'], force: opts?.force }
     )
-    return d.email || d
   },
 
   async deleteEmail(mailboxId: string, emailId: string): Promise<void> {
-    if (isDemoMode()) return demoBackend.deleteEmail(mailboxId, emailId)
-    await apiFetch(`/api/mailboxes/${mailboxId}/emails/${emailId}`, { method: 'DELETE' })
+    if (isDemoMode()) await demoBackend.deleteEmail(mailboxId, emailId)
+    else await apiFetch(`/api/mailboxes/${mailboxId}/emails/${emailId}`, { method: 'DELETE' })
+    dataCache.invalidateKeyPrefix(`emails:${mailboxId}`)
+    dataCache.invalidateKeyPrefix(`email:${mailboxId}:${emailId}`)
+    dataCache.invalidate('stats')
   },
 
   async toggleEmailStar(mailboxId: string, emailId: string, starred: boolean): Promise<EmailDetail> {
-    if (isDemoMode()) return demoBackend.toggleEmailStar(mailboxId, emailId, starred)
-    const d = await apiFetch<{ email?: EmailDetail } & EmailDetail>(
-      `/api/mailboxes/${mailboxId}/emails/${emailId}/star`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({ starred }),
-      }
-    )
-    return d.email || d
+    const res = isDemoMode()
+      ? await demoBackend.toggleEmailStar(mailboxId, emailId, starred)
+      : await apiFetch<{ email?: EmailDetail } & EmailDetail>(
+          `/api/mailboxes/${mailboxId}/emails/${emailId}/star`,
+          {
+            method: 'PUT',
+            body: JSON.stringify({ starred }),
+          }
+        ).then((d) => d.email || d)
+    dataCache.invalidateKeyPrefix(`emails:${mailboxId}`)
+    dataCache.invalidateKeyPrefix(`email:${mailboxId}:${emailId}`)
+    return res
   },
 
   admin: {
-    async listAccounts(page = 1, size = 100): Promise<Account[]> {
-      if (isDemoMode()) return demoBackend.admin.listAccounts()
-      const d = await apiFetch<Account[] | PaginatedList<Account>>(
-        `/api/admin/accounts?page=${page}&size=${size}`
+    async listAccounts(page = 1, size = 100, opts?: QueryOptions): Promise<Account[]> {
+      return dataCache.getOrFetch(
+        `accounts:${page}:${size}`,
+        async () => {
+          if (isDemoMode()) return demoBackend.admin.listAccounts()
+          const d = await apiFetch<Account[] | PaginatedList<Account>>(
+            `/api/admin/accounts?page=${page}&size=${size}`
+          )
+          return Array.isArray(d) ? d : d.data || []
+        },
+        { ttlMs: 60_000, tags: ['accounts'], force: opts?.force }
       )
-      return Array.isArray(d) ? d : d.data || []
     },
 
     async createAccount(body: { username: string }): Promise<{ id: string; username: string; api_key: string }> {
-      if (isDemoMode()) return demoBackend.admin.createAccount(body.username)
-      return apiFetch('/api/admin/accounts', { method: 'POST', body: JSON.stringify(body) })
+      const res = isDemoMode()
+        ? await demoBackend.admin.createAccount(body.username)
+        : await apiFetch<{ id: string; username: string; api_key: string }>('/api/admin/accounts', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          })
+      dataCache.invalidate(['accounts', 'stats'])
+      return res
     },
 
     async deleteAccount(id: string): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.deleteAccount(id)
-      await apiFetch(`/api/admin/accounts/${id}`, { method: 'DELETE' })
+      if (isDemoMode()) await demoBackend.admin.deleteAccount(id)
+      else await apiFetch(`/api/admin/accounts/${id}`, { method: 'DELETE' })
+      dataCache.invalidate(['accounts', 'stats'])
     },
 
     async addDomain(body: { domain: string; hostname?: string }): Promise<AddDomainResponse> {
-      if (isDemoMode()) return demoBackend.admin.addDomain(body)
-      return apiFetch('/api/admin/domains', { method: 'POST', body: JSON.stringify(body) })
+      const res = isDemoMode()
+        ? await demoBackend.admin.addDomain(body)
+        : await apiFetch<AddDomainResponse>('/api/admin/domains', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          })
+      dataCache.invalidate(['domains', 'stats'])
+      return res
     },
 
     async mxImport(body: { domain: string; hostname?: string; force?: boolean }) {
-      if (isDemoMode()) return demoBackend.admin.mxImport(body)
-      return apiFetch('/api/admin/domains/mx-import', { method: 'POST', body: JSON.stringify(body) })
+      const res = isDemoMode()
+        ? await demoBackend.admin.mxImport(body)
+        : await apiFetch('/api/admin/domains/mx-import', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          })
+      dataCache.invalidate(['domains', 'stats'])
+      return res
     },
 
     async cfCreate(body: { domain: string; hostname: string; zone?: string }): Promise<CFCreateResponse> {
-      if (isDemoMode()) return demoBackend.admin.cfCreate(body)
-      return apiFetch('/api/admin/domains/cf-create', { method: 'POST', body: JSON.stringify(body) })
+      const res = isDemoMode()
+        ? await demoBackend.admin.cfCreate(body)
+        : await apiFetch<CFCreateResponse>('/api/admin/domains/cf-create', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          })
+      dataCache.invalidate(['domains', 'stats'])
+      return res
     },
 
     async toggleDomain(id: number, active: boolean): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.toggleDomain(id, active)
-      await apiFetch(`/api/admin/domains/${id}/toggle`, {
-        method: 'PUT',
-        body: JSON.stringify({ active }),
-      })
+      if (isDemoMode()) await demoBackend.admin.toggleDomain(id, active)
+      else {
+        await apiFetch(`/api/admin/domains/${id}/toggle`, {
+          method: 'PUT',
+          body: JSON.stringify({ active }),
+        })
+      }
+      dataCache.invalidate(['domains', 'stats'])
     },
 
     async updateDomainHostname(id: number, hostname: string): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.updateDomainHostname(id, hostname)
-      await apiFetch(`/api/admin/domains/${id}/hostname`, {
-        method: 'PUT',
-        body: JSON.stringify({ hostname }),
-      })
+      if (isDemoMode()) await demoBackend.admin.updateDomainHostname(id, hostname)
+      else {
+        await apiFetch(`/api/admin/domains/${id}/hostname`, {
+          method: 'PUT',
+          body: JSON.stringify({ hostname }),
+        })
+      }
+      dataCache.invalidate('domains')
     },
 
     async deleteDomain(id: number): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.deleteDomain(id)
-      await apiFetch(`/api/admin/domains/${id}`, { method: 'DELETE' })
+      if (isDemoMode()) await demoBackend.admin.deleteDomain(id)
+      else await apiFetch(`/api/admin/domains/${id}`, { method: 'DELETE' })
+      dataCache.invalidate(['domains', 'mailboxes', 'stats'])
     },
 
     async cfDelete(id: number): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.cfDelete(id)
-      await apiFetch(`/api/admin/domains/${id}/cf`, { method: 'DELETE' })
+      if (isDemoMode()) await demoBackend.admin.cfDelete(id)
+      else await apiFetch(`/api/admin/domains/${id}/cf`, { method: 'DELETE' })
+      dataCache.invalidate(['domains', 'mailboxes', 'stats'])
     },
 
     async batchToggle(ids: number[], active: boolean): Promise<{ updated: number; total: number }> {
-      if (isDemoMode()) return demoBackend.admin.batchToggle(ids, active)
-      return apiFetch('/api/admin/domains/batch/toggle', {
-        method: 'PUT',
-        body: JSON.stringify({ ids, active }),
-      })
+      const res = isDemoMode()
+        ? await demoBackend.admin.batchToggle(ids, active)
+        : await apiFetch<{ updated: number; total: number }>('/api/admin/domains/batch/toggle', {
+            method: 'PUT',
+            body: JSON.stringify({ ids, active }),
+          })
+      dataCache.invalidate(['domains', 'stats'])
+      return res
     },
 
     async batchDelete(ids: number[]): Promise<{ deleted: number; total: number }> {
-      if (isDemoMode()) return demoBackend.admin.batchDelete(ids)
-      return apiFetch('/api/admin/domains/batch/delete', {
-        method: 'PUT',
-        body: JSON.stringify({ ids }),
-      })
+      const res = isDemoMode()
+        ? await demoBackend.admin.batchDelete(ids)
+        : await apiFetch<{ deleted: number; total: number }>('/api/admin/domains/batch/delete', {
+            method: 'PUT',
+            body: JSON.stringify({ ids }),
+          })
+      dataCache.invalidate(['domains', 'mailboxes', 'stats'])
+      return res
     },
 
     async batchCFDelete(ids: number[]): Promise<{ results: Array<{ id: number; domain: string; status: string; error?: string }>; total: number }> {
-      if (isDemoMode()) return demoBackend.admin.batchCFDelete(ids)
-      return apiFetch('/api/admin/domains/batch/cf-delete', {
-        method: 'PUT',
-        body: JSON.stringify({ ids }),
-      })
+      const res = isDemoMode()
+        ? await demoBackend.admin.batchCFDelete(ids)
+        : await apiFetch<{ results: Array<{ id: number; domain: string; status: string; error?: string }>; total: number }>(
+            '/api/admin/domains/batch/cf-delete',
+            {
+              method: 'PUT',
+              body: JSON.stringify({ ids }),
+            }
+          )
+      dataCache.invalidate(['domains', 'mailboxes', 'stats'])
+      return res
     },
 
-    async getSettings(): Promise<AdminSettings> {
-      if (isDemoMode()) return demoBackend.admin.getSettings()
-      return apiFetch<AdminSettings>('/api/admin/settings')
+    async getSettings(opts?: QueryOptions): Promise<AdminSettings> {
+      return dataCache.getOrFetch(
+        'adminSettings',
+        async () => {
+          if (isDemoMode()) return demoBackend.admin.getSettings()
+          return apiFetch<AdminSettings>('/api/admin/settings')
+        },
+        { ttlMs: 60_000, tags: ['settings'], force: opts?.force }
+      )
     },
 
     async saveSettings(patch: Record<string, string>): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.saveSettings(patch)
-      await apiFetch('/api/admin/settings', { method: 'PUT', body: JSON.stringify(patch) })
+      if (isDemoMode()) await demoBackend.admin.saveSettings(patch)
+      else await apiFetch('/api/admin/settings', { method: 'PUT', body: JSON.stringify(patch) })
+      dataCache.invalidate('settings')
     },
 
-    async listRetainedMails(page = 1, size = 20): Promise<PaginatedList<RetainedMailSummary>> {
-      if (isDemoMode()) return demoBackend.admin.listRetainedMails(page, size)
-      const d = await apiFetch<PaginatedList<RetainedMailSummary> | RetainedMailSummary[]>(
-        `/api/admin/retained-mails?page=${page}&size=${size}`
+    async listRetainedMails(page = 1, size = 20, opts?: QueryOptions): Promise<PaginatedList<RetainedMailSummary>> {
+      return dataCache.getOrFetch(
+        `retained:${page}:${size}`,
+        async () => {
+          if (isDemoMode()) return demoBackend.admin.listRetainedMails(page, size)
+          const d = await apiFetch<PaginatedList<RetainedMailSummary> | RetainedMailSummary[]>(
+            `/api/admin/retained-mails?page=${page}&size=${size}`
+          )
+          if (Array.isArray(d)) {
+            return { data: d, total: d.length, page, size }
+          }
+          return {
+            data: d.data || [],
+            total: d.total || 0,
+            page: d.page || page,
+            size: d.size || size,
+          }
+        },
+        { ttlMs: 30_000, tags: ['retained'], force: opts?.force }
       )
-      if (Array.isArray(d)) {
-        return { data: d, total: d.length, page, size }
-      }
-      return {
-        data: d.data || [],
-        total: d.total || 0,
-        page: d.page || page,
-        size: d.size || size,
-      }
     },
 
-    async getRetainedMail(id: string): Promise<RetainedMailDetail> {
-      if (isDemoMode()) return demoBackend.admin.getRetainedMail(id)
-      const d = await apiFetch<{ retained_mail?: RetainedMailDetail } & RetainedMailDetail>(
-        `/api/admin/retained-mails/${id}`
+    async getRetainedMail(id: string, opts?: QueryOptions): Promise<RetainedMailDetail> {
+      return dataCache.getOrFetch(
+        `retainedDetail:${id}`,
+        async () => {
+          if (isDemoMode()) return demoBackend.admin.getRetainedMail(id)
+          const d = await apiFetch<{ retained_mail?: RetainedMailDetail } & RetainedMailDetail>(
+            `/api/admin/retained-mails/${id}`
+          )
+          return d.retained_mail || d
+        },
+        { ttlMs: 300_000, tags: ['retained'], force: opts?.force }
       )
-      return d.retained_mail || d
     },
 
     async deleteRetainedMail(id: string): Promise<void> {
-      if (isDemoMode()) return demoBackend.admin.deleteRetainedMail(id)
-      await apiFetch(`/api/admin/retained-mails/${id}`, { method: 'DELETE' })
+      if (isDemoMode()) await demoBackend.admin.deleteRetainedMail(id)
+      else await apiFetch(`/api/admin/retained-mails/${id}`, { method: 'DELETE' })
+      dataCache.invalidate('retained')
     },
   },
 }

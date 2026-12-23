@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { usePageSync } from '@/components/layout/keep-alive-pages'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
 import { SearchInput } from '@/components/search-input'
@@ -51,9 +52,9 @@ export function AdminAccountsPage() {
 
   const [deleteTarget, setDeleteTarget] = React.useState<Account | null>(null)
 
-  const loadAccounts = React.useCallback(async () => {
+  const loadAccounts = React.useCallback(async (force = false) => {
     try {
-      const list = await api.admin.listAccounts()
+      const list = await api.admin.listAccounts(1, 100, { force })
       setAccounts(list)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载账户列表失败')
@@ -65,6 +66,10 @@ export function AdminAccountsPage() {
   React.useEffect(() => {
     loadAccounts()
   }, [loadAccounts])
+
+  usePageSync(['accounts'], () => {
+    loadAccounts(false)
+  })
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase()

@@ -17,6 +17,7 @@ import { useAuth } from '@/context/auth-context'
 import { api } from '@/lib/api'
 import { cn, copyToClipboard } from '@/lib/utils'
 import type { AdminSettings, Domain } from '@/types/api'
+import { usePageSync } from '@/components/layout/keep-alive-pages'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
 import { Button } from '@/components/ui/button'
@@ -113,6 +114,10 @@ export function AdminSettingsPage() {
       active = false
     }
   }, [])
+
+  usePageSync(['domains'], () => {
+    api.listDomains().then(setDomains).catch(() => {})
+  })
 
   const dirtyKeys = React.useMemo(() => {
     return Object.keys(form).filter((k) => (form[k] ?? '') !== (initial[k] ?? ''))

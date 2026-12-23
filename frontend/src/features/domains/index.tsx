@@ -32,6 +32,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { usePageActive, usePageSync } from '@/components/layout/keep-alive-pages'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
 import { SearchInput } from '@/components/search-input'
@@ -106,9 +107,11 @@ export function DomainsPage() {
     onConfirm: () => Promise<void>
   } | null>(null)
 
-  const loadDomains = React.useCallback(async () => {
+  const isPageActive = usePageActive()
+
+  const loadDomains = React.useCallback(async (force = false) => {
     try {
-      const list = await api.listDomains()
+      const list = await api.listDomains({ force })
       setDomains(list)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载域名列表失败')
@@ -121,14 +124,18 @@ export function DomainsPage() {
     loadDomains()
   }, [loadDomains])
 
-  // Auto-poll pending domains every 8s
+  usePageSync(['domains'], () => {
+    loadDomains(false)
+  })
+
+  // Auto-poll pending domains every 8s (paused while page is inactive)
   const pendingIds = React.useMemo(
     () => domains.filter((d) => d.status === 'pending').map((d) => d.id),
     [domains]
   )
 
   React.useEffect(() => {
-    if (pendingIds.length === 0) return
+    if (!isPageActive || pendingIds.length === 0) return
     const timer = setInterval(async () => {
       let changed = false
       for (const id of pendingIds) {
@@ -140,10 +147,10 @@ export function DomainsPage() {
           }
         } catch {}
       }
-      if (changed) loadDomains()
+      if (changed) loadDomains(true)
     }, 8000)
     return () => clearInterval(timer)
-  }, [pendingIds, loadDomains])
+  }, [isPageActive, pendingIds, loadDomains])
 
   const knownHostnames = React.useMemo(
     () => Array.from(new Set(domains.map((d) => d.hostname).filter(Boolean))),
@@ -425,7 +432,7 @@ export function DomainsPage() {
             </button>
           </div>
 
-          <Button size='sm' variant='outline' className='h-8 text-xs' onClick={loadDomains}>
+          <Button size='sm' variant='outline' className='h-8 text-xs' onClick={() => loadDomains(true)}>
             <RefreshCw className='size-3.5' />
             刷新
           </Button>

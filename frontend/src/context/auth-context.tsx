@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { APP_NAME, resolveSiteTitle } from '@/config/navigation'
 import { api, checkBackendAvailable, isDemoMode, setDemoMode } from '@/lib/api'
+import { dataCache } from '@/lib/cache'
 import type { Account, PublicSettings } from '@/types/api'
 
 interface AuthContextValue {
@@ -45,7 +46,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshPublicSettings = React.useCallback(async () => {
     try {
-      const settings = await api.publicSettings()
+      const settings = await api.publicSettings({ force: true })
       setPublicSettings(settings)
       document.title = `${resolveSiteTitle(settings.site_title)} — 临时邮箱工作台`
     } catch {
@@ -100,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setDemo(options.demo)
       }
       const acct = await api.me(trimmed)
+      dataCache.clear()
       localStorage.setItem('tm_apikey', trimmed)
       localStorage.setItem('tm_account', JSON.stringify(acct))
       setApiKey(trimmed)
@@ -120,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   )
 
   const logout = React.useCallback(() => {
+    dataCache.clear()
     localStorage.removeItem('tm_apikey')
     localStorage.removeItem('tm_account')
     setDemoMode(false)

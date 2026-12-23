@@ -73,6 +73,7 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { EmailRenderer } from '@/components/email-renderer'
+import { usePageActive, usePageSync } from '@/components/layout/keep-alive-pages'
 import { SearchInput } from '@/components/search-input'
 import { CreateMailboxDialog } from '@/features/workspace/components/create-mailbox-dialog'
 import { EditRemarkDialog } from '@/features/workspace/components/edit-remark-dialog'
@@ -126,16 +127,22 @@ export function WorkspacePage() {
   const [autoRefresh, setAutoRefresh] = React.useState(true)
   const [mobilePane, setMobilePane] = React.useState<'mailboxes' | 'emails' | 'detail'>('mailboxes')
   const [, setClockTick] = React.useState(0)
+  const isPageActive = usePageActive()
 
-  // Live countdown refresh every 30s
+  // Live countdown refresh every 30s (paused while another route is active)
   React.useEffect(() => {
+    if (!isPageActive) return
+    setClockTick((v) => v + 1)
     const t = setInterval(() => setClockTick((v) => v + 1), 30000)
     return () => clearInterval(t)
-  }, [])
+  }, [isPageActive])
 
-  const loadWorkspaceData = React.useCallback(async () => {
+  const loadWorkspaceData = React.useCallback(async (force = false) => {
     try {
-      const [mbs, doms] = await Promise.all([api.listMailboxes(), api.listDomains()])
+      const [mbs, doms] = await Promise.all([
+        api.listMailboxes(1, 100, { force }),
+        api.listDomains({ force }),
+      ])
       setMailboxes(mbs)
       setDomains(doms)
       setSelectedMailboxId((prev) => (prev && mbs.some((m) => m.id === prev) ? prev : null))
@@ -150,16 +157,20 @@ export function WorkspacePage() {
     loadWorkspaceData()
   }, [loadWorkspaceData])
 
+  usePageSync(['domains', 'mailboxes'], () => {
+    loadWorkspaceData(false)
+  })
+
   const selectedMailbox = React.useMemo(
     () => mailboxes.find((m) => m.id === selectedMailboxId) || null,
     [mailboxes, selectedMailboxId]
   )
 
   const loadEmailsForMailbox = React.useCallback(
-    async (mailboxId: string, silent = false) => {
+    async (mailboxId: string, silent = false, force = false) => {
       if (!silent) setLoadingEmails(true)
       try {
-        const list = await api.listEmails(mailboxId)
+        const list = await api.listEmails(mailboxId, 1, 50, { force })
         setEmails(list)
         setSelectedEmailId((prev) => (prev && list.some((e) => e.id === prev) ? prev : null))
       } catch (err) {
@@ -185,14 +196,14 @@ export function WorkspacePage() {
     loadEmailsForMailbox(selectedMailboxId)
   }, [selectedMailboxId, loadEmailsForMailbox])
 
-  // Auto-poll active mailbox every 8s
+  // Auto-poll active mailbox every 8s (paused while page is inactive)
   React.useEffect(() => {
-    if (!selectedMailboxId || !autoRefresh) return
+    if (!isPageActive || !selectedMailboxId || !autoRefresh) return
     const timer = setInterval(() => {
-      loadEmailsForMailbox(selectedMailboxId, true)
+      loadEmailsForMailbox(selectedMailboxId, true, true)
     }, 8000)
     return () => clearInterval(timer)
-  }, [selectedMailboxId, autoRefresh, loadEmailsForMailbox])
+  }, [isPageActive, selectedMailboxId, autoRefresh, loadEmailsForMailbox])
 
   // Load selected email detail
   React.useEffect(() => {
@@ -809,7 +820,7 @@ export function WorkspacePage() {
                         variant='ghost'
                         className='size-7'
                         disabled={!selectedMailboxId || loadingEmails}
-                        onClick={() => selectedMailboxId && loadEmailsForMailbox(selectedMailboxId)}
+                        onClick={() => selectedMailboxId && loadEmailsForMailbox(selectedMailboxId, false, true)}
                       >
                         <RefreshCw className={cn('size-3.5', loadingEmails && 'animate-spin')} />
                       </Button>

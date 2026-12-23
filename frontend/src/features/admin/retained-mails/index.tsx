@@ -22,6 +22,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { usePageSync } from '@/components/layout/keep-alive-pages'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
 import { SearchInput } from '@/components/search-input'
@@ -54,10 +55,10 @@ export function AdminRetainedMailsPage() {
 
   const [deleteTarget, setDeleteTarget] = React.useState<RetainedMailSummary | null>(null)
 
-  const loadList = React.useCallback(async (targetPage = page) => {
+  const loadList = React.useCallback(async (targetPage = page, force = false) => {
     setLoading(true)
     try {
-      const res = await api.admin.listRetainedMails(targetPage, size)
+      const res = await api.admin.listRetainedMails(targetPage, size, { force })
       setItems(res.data || [])
       setTotal(res.total || 0)
       setPage(res.page || targetPage)
@@ -71,6 +72,10 @@ export function AdminRetainedMailsPage() {
   React.useEffect(() => {
     loadList(page)
   }, [page, loadList])
+
+  usePageSync(['retained'], () => {
+    loadList(page, false)
+  })
 
   const openDetail = async (id: string) => {
     setActiveId(id)
@@ -120,7 +125,7 @@ export function AdminRetainedMailsPage() {
         title='留存邮件'
         description='投递到不存在或已过期收件地址的邮件会自动留存，点击任意行在侧边抽屉直接预览。'
         actions={
-          <Button size='sm' variant='outline' onClick={() => loadList(page)}>
+          <Button size='sm' variant='outline' onClick={() => loadList(page, true)}>
             <RefreshCw className='size-4' />
             刷新列表
           </Button>

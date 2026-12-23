@@ -22,6 +22,7 @@ import { usePrivacy } from '@/context/privacy-context'
 import { api } from '@/lib/api'
 import { cn, getRemainingInfo } from '@/lib/utils'
 import type { Domain, Mailbox, Stats } from '@/types/api'
+import { usePageSync } from '@/components/layout/keep-alive-pages'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
 import { StatCard, StatCardSkeleton, type StatCardProps } from '@/components/stat-card'
@@ -45,9 +46,9 @@ export function OverviewPage() {
     if (isRefresh) setRefreshing(true)
     try {
       const [mbs, doms, st] = await Promise.all([
-        api.listMailboxes(),
-        api.listDomains(),
-        api.stats().catch(() => null),
+        api.listMailboxes(1, 100, { force: isRefresh }),
+        api.listDomains({ force: isRefresh }),
+        api.stats({ force: isRefresh }).catch(() => null),
       ])
       setMailboxes(mbs)
       setDomains(doms)
@@ -63,6 +64,10 @@ export function OverviewPage() {
   React.useEffect(() => {
     loadOverview(false)
   }, [loadOverview])
+
+  usePageSync(['domains', 'mailboxes', 'stats', 'accounts'], () => {
+    loadOverview(false)
+  })
 
   const mailboxBreakdown = React.useMemo(() => {
     let pinned = 0
