@@ -174,6 +174,9 @@ export function OverviewPage() {
 
   const mbTotalSafe = Math.max(mailboxBreakdown.total, 1)
   const domTotalSafe = Math.max(domainBreakdown.total, 1)
+  const activeUsed = mailboxBreakdown.pinned + mailboxBreakdown.active
+  const activeCap = !isAdmin && account?.max_active_mailboxes != null ? account.max_active_mailboxes : null
+  const pinnedCap = !isAdmin && account?.max_pinned_mailboxes != null ? account.max_pinned_mailboxes : null
 
   const mailboxSegments = [
     {
@@ -258,7 +261,14 @@ export function OverviewPage() {
         {/* Left: Personal Mailbox Breakdown */}
         <Card className='flex flex-col gap-0 overflow-hidden py-0 shadow-none'>
           <div className='flex items-center justify-between gap-3 px-5 pt-5 pb-4'>
-            <h2 className='text-section-title font-semibold tracking-tight'>我的邮箱状态分布</h2>
+            <div className='flex items-center gap-2'>
+              <h2 className='text-section-title font-semibold tracking-tight'>我的邮箱状态分布</h2>
+              {activeCap !== null && (
+                <Badge variant='secondary' className='font-mono text-[11px]'>
+                  活跃配额 {activeUsed} / {activeCap}
+                </Badge>
+              )}
+            </div>
             <Button
               variant='ghost'
               size='sm'
@@ -294,7 +304,12 @@ export function OverviewPage() {
                   </span>
                   永久固定
                 </span>
-                <span className='font-semibold tabular-nums'>{mailboxBreakdown.pinned}</span>
+                <span className='font-semibold tabular-nums'>
+                  {mailboxBreakdown.pinned}
+                  {pinnedCap !== null && (
+                    <span className='text-xs font-normal text-muted-foreground'> / {pinnedCap}</span>
+                  )}
+                </span>
               </div>
 
               <div className='flex items-center justify-between py-2.5'>

@@ -63,7 +63,9 @@ func main() {
 
 	// 初始化 handlers
 	accountH := handler.NewAccountHandler(db)
+	apiKeyH := handler.NewAPIKeyHandler(db)
 	domainH := handler.NewDomainHandler(db, cfg.SMTPServerIP)
+	domainGroupH := handler.NewDomainGroupHandler(db)
 	mailboxH := handler.NewMailboxHandler(db)
 	emailH := handler.NewEmailHandler(db)
 	retainedMailH := handler.NewRetainedMailHandler(db)
@@ -85,14 +87,16 @@ func main() {
 	api.Use(middleware.Auth(db))
 	api.Use(middleware.RateLimit(rl))
 	{
-		// 当前用户
+		// 当前用户 & 多密钥管理
 		api.GET("/me", accountH.Me)
+		api.GET("/keys", apiKeyH.ListMine)
+		api.POST("/keys", apiKeyH.CreateMine)
+		api.DELETE("/keys/:key_id", apiKeyH.DeleteMine)
 
-		// 域名池（所有用户可查看）
+		// 域名池（按账号与 Key 授权过滤）
 		api.GET("/domains", domainH.List)
-		api.GET("/domains/:id/status", domainH.GetStatus) // 任意用户可轮询域名状态
+		api.GET("/domains/:id/status", domainH.GetStatus)
 		api.GET("/stats", statsH.Get)
-		// 任意已登录用户可提交域名进行 MX 自动验证
 		api.POST("/domains/submit", domainH.Submit)
 
 		// 邮箱管理
@@ -114,11 +118,24 @@ func main() {
 		{
 			admin.POST("/accounts", accountH.Create)
 			admin.GET("/accounts", accountH.List)
+			admin.PUT("/accounts/:id", accountH.Update)
 			admin.DELETE("/accounts/:id", accountH.Delete)
+			admin.GET("/accounts/:id/mailboxes", accountH.ListMailboxes)
+			admin.POST("/accounts/:id/mailboxes", accountH.CreateMailboxForAccount)
+			admin.DELETE("/accounts/:id/mailboxes/:mailbox_id", accountH.DeleteMailboxForAccount)
+			admin.GET("/accounts/:id/keys", apiKeyH.AdminList)
+			admin.POST("/accounts/:id/keys", apiKeyH.AdminCreate)
+			admin.DELETE("/accounts/:id/keys/:key_id", apiKeyH.AdminDelete)
+
+			admin.GET("/domain-groups", domainGroupH.List)
+			admin.POST("/domain-groups", domainGroupH.Create)
+			admin.PUT("/domain-groups/:id", domainGroupH.Update)
+			admin.DELETE("/domain-groups/:id", domainGroupH.Delete)
 
 			admin.POST("/domains", domainH.Add)
 			admin.DELETE("/domains/:id", domainH.Delete)
 			admin.PUT("/domains/:id/toggle", domainH.Toggle)
+			admin.PUT("/domains/:id/groups", domainGroupH.SetDomainGroups)
 			admin.POST("/domains/mx-import", domainH.MXImport)
 			admin.POST("/domains/mx-register", domainH.MXRegister)
 			admin.POST("/domains/cf-create", domainH.CFCreate)

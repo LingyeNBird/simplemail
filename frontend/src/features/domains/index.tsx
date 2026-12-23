@@ -7,7 +7,9 @@ import {
   CloudOff,
   Copy,
   Globe,
+  Layers,
   Loader2,
+  Lock,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -21,7 +23,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/context/auth-context'
 import { api } from '@/lib/api'
 import { copyToClipboard, formatRelativeTime } from '@/lib/utils'
-import type { Domain } from '@/types/api'
+import type { Domain, DomainGroup } from '@/types/api'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -84,12 +86,16 @@ type StatusFilter = 'all' | 'active' | 'pending' | 'disabled'
 export function DomainsPage() {
   const { account, publicSettings } = useAuth()
   const isAdmin = Boolean(account?.is_admin)
+  const isReadOnlyKey = account?.current_key?.scope === 'read_only'
+  const canAddDomain = !isReadOnlyKey && (isAdmin || account?.can_submit_domain !== false)
 
   const [domains, setDomains] = React.useState<Domain[]>([])
+  const [groups, setGroups] = React.useState<DomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
-  const [activeView, setActiveView] = React.useState<'domains' | 'hostnames'>('domains')
+  const [activeView, setActiveView] = React.useState<'domains' | 'hostnames' | 'groups'>('domains')
   const [search, setSearch] = React.useState('')
   const [hostnameSearch, setHostnameSearch] = React.useState('')
+  const [groupSearch, setGroupSearch] = React.useState('')
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all')
   const [hostnameFilter, setHostnameFilter] = React.useState<string | null>(null)
   const [hostPopoverOpen, setHostPopoverOpen] = React.useState(false)
@@ -99,6 +105,20 @@ export function DomainsPage() {
   const [editHostTarget, setEditHostTarget] = React.useState<Domain | null>(null)
   const [editHostValue, setEditHostValue] = React.useState('')
   const [savingHost, setSavingHost] = React.useState(false)
+
+  // Domain -> Groups dialog state
+  const [editGroupsDomain, setEditGroupsDomain] = React.useState<Domain | null>(null)
+  const [editDomainGroupIds, setEditDomainGroupIds] = React.useState<number[]>([])
+  const [savingDomainGroups, setSavingDomainGroups] = React.useState(false)
+
+  // Group CRUD dialog state
+  const [groupDialogOpen, setGroupDialogOpen] = React.useState(false)
+  const [editingGroup, setEditingGroup] = React.useState<DomainGroup | null>(null)
+  const [groupName, setGroupName] = React.useState('')
+  const [groupDesc, setGroupDesc] = React.useState('')
+  const [groupDomainIds, setGroupDomainIds] = React.useState<number[]>([])
+  const [groupDomainSearch, setGroupDomainSearch] = React.useState('')
+  const [savingGroup, setSavingGroup] = React.useState(false)
 
   const [confirmAction, setConfirmAction] = React.useState<{
     title: string
@@ -111,20 +131,24 @@ export function DomainsPage() {
 
   const loadDomains = React.useCallback(async (force = false) => {
     try {
-      const list = await api.listDomains({ force })
+      const [list, groupList] = await Promise.all([
+        api.listDomains({ force }),
+        isAdmin ? api.admin.listDomainGroups({ force }).catch(() => []) : Promise.resolve([]),
+      ])
       setDomains(list)
+      setGroups(groupList)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载域名列表失败')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isAdmin])
 
   React.useEffect(() => {
     loadDomains()
   }, [loadDomains])
 
-  usePageSync(['domains'], () => {
+  usePageSync(['domains', 'domainGroups'], () => {
     loadDomains(false)
   })
 
@@ -176,6 +200,94 @@ export function DomainsPage() {
     if (!q) return hostnameStats
     return hostnameStats.filter((h) => h.hostname.toLowerCase().includes(q))
   }, [hostnameStats, hostnameSearch])
+
+  const groupMap = React.useMemo(() => {
+    const m = new Map<number, DomainGroup>()
+    for (const g of groups) m.set(g.id, g)
+    return m
+  }, [groups])
+
+  const domainMap = React.useMemo(() => {
+    const m = new Map<number, Domain>()
+    for (const d of domains) m.set(d.id, d)
+    return m
+  }, [domains])
+
+  const filteredGroups = React.useMemo(() => {
+    const q = groupSearch.trim().toLowerCase()
+    if (!q) return groups
+    return groups.filter(
+      (g) => g.name.toLowerCase().includes(q) || (g.description || '').toLowerCase().includes(q)
+    )
+  }, [groups, groupSearch])
+
+  const filteredModalDomains = React.useMemo(() => {
+    const q = groupDomainSearch.trim().toLowerCase()
+    if (!q) return domains
+    return domains.filter((d) => d.domain.toLowerCase().includes(q))
+  }, [domains, groupDomainSearch])
+
+  const openCreateGroupDialog = () => {
+    setEditingGroup(null)
+    setGroupName('')
+    setGroupDesc('')
+    setGroupDomainIds([])
+    setGroupDomainSearch('')
+    setGroupDialogOpen(true)
+  }
+
+  const openEditGroupDialog = (g: DomainGroup) => {
+    setEditingGroup(g)
+    setGroupName(g.name)
+    setGroupDesc(g.description || '')
+    setGroupDomainIds([...(g.domain_ids || [])])
+    setGroupDomainSearch('')
+    setGroupDialogOpen(true)
+  }
+
+  const handleSaveGroup = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!groupName.trim()) return
+    setSavingGroup(true)
+    try {
+      if (editingGroup) {
+        await api.admin.updateDomainGroup(editingGroup.id, {
+          name: groupName.trim(),
+          description: groupDesc.trim(),
+          domain_ids: groupDomainIds,
+        })
+        toast.success(`分组「${groupName.trim()}」已更新`)
+      } else {
+        await api.admin.createDomainGroup({
+          name: groupName.trim(),
+          description: groupDesc.trim(),
+          domain_ids: groupDomainIds,
+        })
+        toast.success(`分组「${groupName.trim()}」已创建`)
+      }
+      setGroupDialogOpen(false)
+      await loadDomains(true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '保存分组失败')
+    } finally {
+      setSavingGroup(false)
+    }
+  }
+
+  const handleSaveDomainGroups = async () => {
+    if (!editGroupsDomain) return
+    setSavingDomainGroups(true)
+    try {
+      await api.admin.setDomainGroups(editGroupsDomain.id, editDomainGroupIds)
+      toast.success(`已更新 ${editGroupsDomain.domain} 的分组归属`)
+      setEditGroupsDomain(null)
+      await loadDomains(true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '更新分组失败')
+    } finally {
+      setSavingDomainGroups(false)
+    }
+  }
 
   const counts = React.useMemo(() => {
     const active = domains.filter((d) => d.is_active && d.status !== 'pending').length
@@ -350,10 +462,12 @@ export function DomainsPage() {
             </SheetContent>
           </Sheet>
 
-          <Button size='sm' onClick={() => setAddOpen(true)}>
-            <Plus className='size-4' />
-            添加域名
-          </Button>
+          {canAddDomain && (
+            <Button size='sm' onClick={() => setAddOpen(true)}>
+              <Plus className='size-4' />
+              添加域名
+            </Button>
+          )}
           </div>
         }
       />
@@ -430,6 +544,21 @@ export function DomainsPage() {
               主机名列表
               <span className='text-[11px] opacity-70 tabular-nums'>({hostnameStats.length})</span>
             </button>
+            {isAdmin && (
+              <button
+                type='button'
+                onClick={() => setActiveView('groups')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  activeView === 'groups'
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Layers className='size-3.5' />
+                域名分组
+                <span className='text-[11px] opacity-70 tabular-nums'>({groups.length})</span>
+              </button>
+            )}
           </div>
 
           <Button size='sm' variant='outline' className='h-8 text-xs' onClick={() => loadDomains(true)}>
@@ -647,6 +776,7 @@ export function DomainsPage() {
                   </TableHead>
                 )}
                 <TableHead>域名</TableHead>
+                {isAdmin && <TableHead>所属分组</TableHead>}
                 <TableHead>MX 目标主机名</TableHead>
                 <TableHead>状态</TableHead>
                 <TableHead className='hidden md:table-cell'>上次 MX 检测</TableHead>
@@ -656,18 +786,20 @@ export function DomainsPage() {
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={isAdmin ? 6 : 4} className='py-12 text-center'>
+                  <TableCell colSpan={isAdmin ? 7 : 4} className='py-12 text-center'>
                     <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
                   </TableCell>
                 </TableRow>
               ) : filteredDomains.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={isAdmin ? 6 : 4} className='py-12 text-center text-sm text-muted-foreground'>
+                  <TableCell colSpan={isAdmin ? 7 : 4} className='py-12 text-center text-sm text-muted-foreground'>
                     暂无符合条件的域名
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredDomains.map((d) => (
+                filteredDomains.map((d) => {
+                  const dGroupIds = d.group_ids || []
+                  return (
                   <TableRow key={d.id} data-state={selectedIds.has(d.id) ? 'selected' : undefined}>
                     {isAdmin && (
                       <TableCell className='pl-4'>
@@ -682,8 +814,39 @@ export function DomainsPage() {
                       <div className='flex items-center gap-2'>
                         <Globe className='size-3.5 shrink-0 text-muted-foreground' />
                         <span className='font-mono text-sm font-medium'>{d.domain}</span>
+                        {!isAdmin && d.owner_account_id && d.owner_account_id === account?.id && (
+                          <Badge variant='secondary' className='gap-1 text-[10px]'>
+                            <Lock className='size-2.5' />
+                            私有
+                          </Badge>
+                        )}
                       </div>
                     </TableCell>
+                    {isAdmin && (
+                      <TableCell>
+                        <div className='flex flex-wrap items-center gap-1'>
+                          {dGroupIds.length > 0 ? (
+                            dGroupIds.map((gid) => {
+                              const g = groupMap.get(gid)
+                              return (
+                                <Badge
+                                  key={gid}
+                                  variant={g?.is_default ? 'info' : 'secondary'}
+                                  className='text-[10px]'
+                                >
+                                  {g?.name || `分组 #${gid}`}
+                                </Badge>
+                              )
+                            })
+                          ) : (
+                            <Badge variant='outline' className='gap-1 text-[10px] text-muted-foreground'>
+                              <Lock className='size-2.5' />
+                              {d.owner_account_id ? '私有（用户接入）' : '私有（未分组）'}
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                    )}
                     <TableCell>
                       <span className='inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground'>
                         <Server className='size-3 opacity-60' />
@@ -723,6 +886,17 @@ export function DomainsPage() {
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align='end' className='w-44'>
                               <DropdownMenuItem
+                                disabled={isReadOnlyKey}
+                                onClick={() => {
+                                  setEditGroupsDomain(d)
+                                  setEditDomainGroupIds([...(d.group_ids || [])])
+                                }}
+                              >
+                                <Layers className='size-3.5' />
+                                编辑所属分组
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={isReadOnlyKey}
                                 onClick={() => {
                                   setEditHostTarget(d)
                                   setEditHostValue(d.hostname || '')
@@ -775,13 +949,14 @@ export function DomainsPage() {
                       </TableCell>
                     )}
                   </TableRow>
-                ))
+                  )
+                })
               )}
             </TableBody>
             </Table>
           </CardContent>
           </>
-        ) : (
+        ) : activeView === 'hostnames' ? (
           <>
             {/* Peer Hostnames View — scales smoothly for 20, 200, or 2000+ MX hostnames */}
             <div className='flex flex-wrap items-center justify-between gap-2 border-b p-4'>
@@ -871,6 +1046,138 @@ export function DomainsPage() {
               </Table>
             </CardContent>
           </>
+        ) : (
+          <>
+            {/* Peer Domain Groups View (Admin) */}
+            <div className='flex flex-wrap items-center justify-between gap-2 border-b p-4'>
+              <SearchInput
+                value={groupSearch}
+                onChange={setGroupSearch}
+                placeholder='搜索域名分组名称或说明...'
+                className='w-full sm:w-72'
+              />
+              <Button size='sm' className='h-8 text-xs' disabled={isReadOnlyKey} onClick={openCreateGroupDialog}>
+                <Plus className='size-3.5' />
+                新建分组
+              </Button>
+            </div>
+
+            <CardContent className='p-0'>
+              <Table>
+                <TableHeader>
+                  <TableRow className='hover:bg-transparent'>
+                    <TableHead className='pl-4'>分组名称</TableHead>
+                    <TableHead>包含域名</TableHead>
+                    <TableHead>域名数</TableHead>
+                    <TableHead className='pr-4 text-right'>操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {loading ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className='py-12 text-center'>
+                        <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
+                      </TableCell>
+                    </TableRow>
+                  ) : filteredGroups.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className='py-12 text-center text-sm text-muted-foreground'>
+                        暂无域名分组
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredGroups.map((g) => {
+                      const dIds = g.domain_ids || []
+                      const previewDomains = dIds
+                        .slice(0, 3)
+                        .map((id) => domainMap.get(id)?.domain)
+                        .filter(Boolean) as string[]
+                      return (
+                        <TableRow key={g.id}>
+                          <TableCell className='pl-4'>
+                            <div className='space-y-0.5'>
+                              <div className='flex items-center gap-1.5'>
+                                <Layers className='size-3.5 shrink-0 text-primary' />
+                                <span className='text-sm font-medium'>{g.name}</span>
+                                {g.is_default && (
+                                  <Badge variant='info' className='text-[10px]'>
+                                    默认
+                                  </Badge>
+                                )}
+                              </div>
+                              {g.description && (
+                                <div className='text-xs text-muted-foreground'>{g.description}</div>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className='flex flex-wrap items-center gap-1'>
+                              {previewDomains.length > 0 ? (
+                                <>
+                                  {previewDomains.map((dom) => (
+                                    <Badge key={dom} variant='secondary' className='font-mono text-[11px]'>
+                                      {dom}
+                                    </Badge>
+                                  ))}
+                                  {dIds.length > 3 && (
+                                    <Badge variant='outline' className='text-[11px]'>
+                                      +{dIds.length - 3}
+                                    </Badge>
+                                  )}
+                                </>
+                              ) : (
+                                <span className='text-xs text-muted-foreground'>暂无域名</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className='text-xs tabular-nums text-muted-foreground'>
+                            {g.domain_count} 个域名
+                          </TableCell>
+                          <TableCell className='pr-4 text-right'>
+                            <div className='inline-flex items-center gap-1'>
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                className='h-7 px-2.5 text-xs'
+                                disabled={isReadOnlyKey}
+                                onClick={() => openEditGroupDialog(g)}
+                              >
+                                <Pencil className='size-3' />
+                                编辑
+                              </Button>
+                              {!g.is_default && (
+                                <Button
+                                  size='icon-sm'
+                                  variant='ghost'
+                                  className='text-muted-foreground hover:text-destructive size-7'
+                                  disabled={isReadOnlyKey}
+                                  title='删除分组'
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      title: `删除分组「${g.name}」？`,
+                                      description: '仅删除分组本身与关联关系，分组内的域名不会被删除。',
+                                      destructive: true,
+                                      onConfirm: async () => {
+                                        await api.admin.deleteDomainGroup(g.id)
+                                        toast.success(`已删除分组「${g.name}」`)
+                                        await loadDomains(true)
+                                      },
+                                    })
+                                  }
+                                >
+                                  <Trash2 className='size-3.5' />
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </>
         )}
       </Card>
 
@@ -911,6 +1218,156 @@ export function DomainsPage() {
               保存
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Domain Groups Assignment Dialog */}
+      <Dialog open={Boolean(editGroupsDomain)} onOpenChange={(o) => !o && setEditGroupsDomain(null)}>
+        <DialogContent className='sm:max-w-md'>
+          <DialogHeader>
+            <DialogTitle>编辑域名所属分组</DialogTitle>
+            <DialogDescription>
+              为 <span className='font-mono text-foreground'>{editGroupsDomain?.domain}</span> 勾选所属分组；未勾选任何分组时为私有域名。
+            </DialogDescription>
+          </DialogHeader>
+          <div className='max-h-60 space-y-1.5 overflow-y-auto pr-1'>
+            {groups.length === 0 ? (
+              <div className='py-6 text-center text-xs text-muted-foreground'>暂无域名分组</div>
+            ) : (
+              groups.map((g) => (
+                <label
+                  key={g.id}
+                  className='hover:bg-muted/50 flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs'
+                >
+                  <div className='flex min-w-0 items-center gap-2.5'>
+                    <Checkbox
+                      checked={editDomainGroupIds.includes(g.id)}
+                      onCheckedChange={() =>
+                        setEditDomainGroupIds((prev) =>
+                          prev.includes(g.id) ? prev.filter((id) => id !== g.id) : [...prev, g.id]
+                        )
+                      }
+                    />
+                    <div className='min-w-0'>
+                      <div className='flex items-center gap-1.5 font-medium'>
+                        <span className='truncate'>{g.name}</span>
+                        {g.is_default && (
+                          <Badge variant='info' className='text-[10px]'>
+                            默认
+                          </Badge>
+                        )}
+                      </div>
+                      {g.description && (
+                        <div className='truncate text-[11px] text-muted-foreground'>{g.description}</div>
+                      )}
+                    </div>
+                  </div>
+                  <span className='shrink-0 text-[11px] text-muted-foreground tabular-nums'>
+                    {g.domain_count} 域名
+                  </span>
+                </label>
+              ))
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setEditGroupsDomain(null)}>
+              取消
+            </Button>
+            <Button onClick={handleSaveDomainGroups} disabled={savingDomainGroups}>
+              {savingDomainGroups && <Loader2 className='size-4 animate-spin' />}
+              保存分组
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create / Edit Domain Group Dialog */}
+      <Dialog open={groupDialogOpen} onOpenChange={setGroupDialogOpen}>
+        <DialogContent className='sm:max-w-md'>
+          <DialogHeader>
+            <DialogTitle>{editingGroup ? `编辑分组：${editingGroup.name}` : '新建域名分组'}</DialogTitle>
+            <DialogDescription>
+              将域名按用途归组后，可在账户管理中一键授权整组域名。
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveGroup} className='space-y-4'>
+            <div className='space-y-1.5'>
+              <Label htmlFor='group-name' className='text-xs'>
+                分组名称
+              </Label>
+              <Input
+                id='group-name'
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder='例如 VIP 洁净组 / 压测专用组'
+                className='h-9 text-sm'
+                required
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='group-desc' className='text-xs'>
+                说明（可选）
+              </Label>
+              <Input
+                id='group-desc'
+                value={groupDesc}
+                onChange={(e) => setGroupDesc(e.target.value)}
+                placeholder='用途备注'
+                className='h-9 text-sm'
+              />
+            </div>
+            <div className='space-y-2'>
+              <div className='flex items-center justify-between'>
+                <Label className='text-xs'>包含域名</Label>
+                <span className='text-[11px] text-muted-foreground tabular-nums'>
+                  已选 {groupDomainIds.length} / {domains.length}
+                </span>
+              </div>
+              {domains.length > 5 && (
+                <SearchInput
+                  value={groupDomainSearch}
+                  onChange={setGroupDomainSearch}
+                  placeholder='筛选域名...'
+                />
+              )}
+              <div className='max-h-48 space-y-1 overflow-y-auto rounded-lg border p-2'>
+                {filteredModalDomains.length === 0 ? (
+                  <div className='py-4 text-center text-xs text-muted-foreground'>暂无域名</div>
+                ) : (
+                  filteredModalDomains.map((d) => (
+                    <label
+                      key={d.id}
+                      className='hover:bg-muted/50 flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs'
+                    >
+                      <div className='flex min-w-0 items-center gap-2'>
+                        <Checkbox
+                          checked={groupDomainIds.includes(d.id)}
+                          onCheckedChange={() =>
+                            setGroupDomainIds((prev) =>
+                              prev.includes(d.id) ? prev.filter((id) => id !== d.id) : [...prev, d.id]
+                            )
+                          }
+                        />
+                        <span className='truncate font-mono'>{d.domain}</span>
+                      </div>
+                      <Badge variant={d.is_active ? 'success' : 'secondary'} className='text-[10px]'>
+                        {d.is_active ? '启用' : d.status === 'pending' ? '待验证' : '停用'}
+                      </Badge>
+                    </label>
+                  ))
+                )}
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type='button' variant='outline' onClick={() => setGroupDialogOpen(false)}>
+                取消
+              </Button>
+              <Button type='submit' disabled={savingGroup || !groupName.trim()}>
+                {savingGroup && <Loader2 className='size-4 animate-spin' />}
+                {editingGroup ? '保存更改' : '创建分组'}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

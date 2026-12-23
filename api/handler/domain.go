@@ -84,11 +84,12 @@ func (h *DomainHandler) Add(c *gin.Context) {
 	})
 }
 
-// GET /api/domains - 列出所有域名（共享域名池）
+// GET /api/domains - 列出当前账号/Key 有权访问的域名
 func (h *DomainHandler) List(c *gin.Context) {
-	_ = middleware.GetAccount(c) // 确保已认证
+	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 
-	domains, err := h.store.ListDomains(c.Request.Context())
+	domains, err := h.store.ListDomainsForContext(c.Request.Context(), account, keyMeta)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -192,6 +193,25 @@ func (h *DomainHandler) MXImport(c *gin.Context) {
 // POST /api/admin/domains/mx-register - 提交域名等待自动MX验证（无需手动确认）
 // body: {"domain":"example.com", "hostname":"mail.xxx.yyy"}
 func (h *DomainHandler) MXRegister(c *gin.Context) {
+	h.mxRegisterWithOwner(c, "")
+}
+
+// POST /api/domains/submit — 允许有权限的已登录用户提交自有域名进行 MX 自动验证
+// 非管理员提交的域名自动归属提交者私有（不进入公共池）
+func (h *DomainHandler) Submit(c *gin.Context) {
+	account := middleware.GetAccount(c)
+	if !account.IsAdmin && !account.CanSubmitDomain {
+		c.JSON(http.StatusForbidden, gin.H{"error": "该账号无权自行提交域名，请联系管理员"})
+		return
+	}
+	ownerID := ""
+	if !account.IsAdmin {
+		ownerID = account.ID.String()
+	}
+	h.mxRegisterWithOwner(c, ownerID)
+}
+
+func (h *DomainHandler) mxRegisterWithOwner(c *gin.Context, ownerAccountID string) {
 	var req struct {
 		Domain   string `json:"domain" binding:"required"`
 		Hostname string `json:"hostname"`
@@ -208,36 +228,29 @@ func (h *DomainHandler) MXRegister(c *gin.Context) {
 	// 先尝试立即检测；通过则直接激活
 	matched, _, mxStatus := store.CheckDomainMX(req.Domain, serverIP)
 	if matched {
-		domain, err := h.store.AddDomain(c.Request.Context(), req.Domain, req.Hostname)
+		domain, err := h.store.AddDomainWithOwner(c.Request.Context(), req.Domain, req.Hostname, ownerAccountID, ownerAccountID == "", nil)
 		if err != nil {
-			if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
-				// 已存在则直接返回
-				domains, _ := h.store.ListDomains(c.Request.Context())
-				for _, d := range domains {
-					if d.Domain == req.Domain {
-						c.JSON(http.StatusOK, gin.H{
-							"domain":    d,
-							"status":    d.Status,
-							"mx_status": mxStatus,
-							"message":   "域名已存在且处于激活状态",
-						})
-						return
-					}
-				}
+			if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
+				c.JSON(http.StatusConflict, gin.H{"error": "域名已存在"})
+				return
 			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		msg := "MX验证通过，域名已立即加入域名池"
+		if ownerAccountID != "" {
+			msg = "MX验证通过，域名已激活并归属为您的私有域名"
+		}
 		c.JSON(http.StatusCreated, gin.H{
 			"domain":  domain,
 			"status":  "active",
-			"message": "MX验证通过，域名已立即加入域名池",
+			"message": msg,
 		})
 		return
 	}
 
 	// MX未通过 → 加入 pending，等待后台自动轮询
-	domain, err := h.store.AddDomainPending(c.Request.Context(), req.Domain, req.Hostname)
+	domain, err := h.store.AddDomainPendingWithOwner(c.Request.Context(), req.Domain, req.Hostname, ownerAccountID, nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -248,22 +261,28 @@ func (h *DomainHandler) MXRegister(c *gin.Context) {
 		"status":       domain.Status,
 		"server_ip":    serverIP,
 		"mx_status":    mxStatus,
-		"message":      fmt.Sprintf("域名 %s 已进入待验证队列，后台每30秒自动检测MX记录，通过后自动加入域名池", req.Domain),
+		"message":      fmt.Sprintf("域名 %s 已进入待验证队列，后台每30秒自动检测MX记录，通过后自动激活", req.Domain),
 		"dns_required": dnsRequired,
 	})
 }
 
-// POST /api/domains/submit — 任意已登录用户提交域名进行 MX 自动验证
-// 与 MXRegister 逻辑相同，但不需要管理员权限
-func (h *DomainHandler) Submit(c *gin.Context) {
-	h.MXRegister(c) // 复用相同逻辑
-}
-
-// GET /api/admin/domains/:id/status - 查询域名状态（用于前端轮询）
+// GET /api/domains/:id/status - 查询域名状态（校验账号与 Key 访问权限）
 func (h *DomainHandler) GetStatus(c *gin.Context) {
+	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid domain id"})
+		return
+	}
+
+	allowed, err := h.store.ResolveEffectiveDomainSet(c.Request.Context(), account, keyMeta)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if allowed != nil && !allowed[id] {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain not found"})
 		return
 	}
 

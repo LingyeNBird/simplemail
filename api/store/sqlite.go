@@ -25,27 +25,73 @@ type Store struct {
 
 var initSQL = `
 CREATE TABLE IF NOT EXISTS accounts (
-    id          TEXT PRIMARY KEY,
-    username    TEXT NOT NULL UNIQUE,
-    api_key     TEXT NOT NULL UNIQUE,
-    is_admin    INTEGER NOT NULL DEFAULT 0,
-    is_active   INTEGER NOT NULL DEFAULT 1,
-    created_at  DATETIME NOT NULL DEFAULT (datetime('now')),
-    updated_at  DATETIME NOT NULL DEFAULT (datetime('now'))
+    id                   TEXT PRIMARY KEY,
+    username             TEXT NOT NULL UNIQUE,
+    api_key              TEXT NOT NULL UNIQUE,
+    remark               TEXT NOT NULL DEFAULT '',
+    is_admin             INTEGER NOT NULL DEFAULT 0,
+    is_active            INTEGER NOT NULL DEFAULT 1,
+    expires_at           DATETIME,
+    max_active_mailboxes INTEGER,
+    max_pinned_mailboxes INTEGER,
+    rate_limit           INTEGER,
+    can_submit_domain    INTEGER NOT NULL DEFAULT 1,
+    created_at           DATETIME NOT NULL DEFAULT (datetime('now')),
+    updated_at           DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_accounts_api_key ON accounts (api_key);
 
+CREATE TABLE IF NOT EXISTS api_keys (
+    id                 TEXT PRIMARY KEY,
+    account_id         TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL DEFAULT '主密钥',
+    key_value          TEXT NOT NULL UNIQUE,
+    scope              TEXT NOT NULL DEFAULT 'read_write',
+    allowed_domain_ids TEXT NOT NULL DEFAULT '[]',
+    expires_at         DATETIME,
+    created_at         DATETIME NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_key_value ON api_keys (key_value);
+CREATE INDEX IF NOT EXISTS idx_api_keys_account_id ON api_keys (account_id);
+
 CREATE TABLE IF NOT EXISTS domains (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    domain        TEXT NOT NULL UNIQUE,
-    hostname      TEXT NOT NULL DEFAULT '',
-    is_active     INTEGER NOT NULL DEFAULT 1,
-    status        TEXT NOT NULL DEFAULT 'active',
-    mx_checked_at DATETIME,
-    created_at    DATETIME NOT NULL DEFAULT (datetime('now'))
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain           TEXT NOT NULL UNIQUE,
+    hostname         TEXT NOT NULL DEFAULT '',
+    is_active        INTEGER NOT NULL DEFAULT 1,
+    status           TEXT NOT NULL DEFAULT 'active',
+    owner_account_id TEXT NOT NULL DEFAULT '',
+    mx_checked_at    DATETIME,
+    created_at       DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_domains_active ON domains (is_active) WHERE is_active = 1;
 CREATE INDEX IF NOT EXISTS idx_domains_status ON domains (status) WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS domain_groups (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    is_default  INTEGER NOT NULL DEFAULT 0,
+    created_at  DATETIME NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS domain_group_members (
+    group_id  INTEGER NOT NULL REFERENCES domain_groups(id) ON DELETE CASCADE,
+    domain_id INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, domain_id)
+);
+
+CREATE TABLE IF NOT EXISTS account_domain_groups (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    group_id   INTEGER NOT NULL REFERENCES domain_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, group_id)
+);
+
+CREATE TABLE IF NOT EXISTS account_domains (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    domain_id  INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, domain_id)
+);
 
 CREATE TABLE IF NOT EXISTS mailboxes (
     id           TEXT PRIMARY KEY,
@@ -107,9 +153,16 @@ INSERT OR IGNORE INTO app_settings (key, value) VALUES ('privacy_strict_sandbox'
 
 var migrations = []string{
 	`ALTER TABLE domains ADD COLUMN hostname TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE domains ADD COLUMN owner_account_id TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE mailboxes ADD COLUMN remark TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE mailboxes ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;`,
 	`ALTER TABLE emails ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE accounts ADD COLUMN remark TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE accounts ADD COLUMN expires_at DATETIME;`,
+	`ALTER TABLE accounts ADD COLUMN max_active_mailboxes INTEGER;`,
+	`ALTER TABLE accounts ADD COLUMN max_pinned_mailboxes INTEGER;`,
+	`ALTER TABLE accounts ADD COLUMN rate_limit INTEGER;`,
+	`ALTER TABLE accounts ADD COLUMN can_submit_domain INTEGER NOT NULL DEFAULT 1;`,
 }
 
 func New(ctx context.Context, dbPath string) (*Store, error) {
@@ -176,7 +229,12 @@ func New(ctx context.Context, dbPath string) (*Store, error) {
 
 	db.SetMaxOpenConns(1)
 
-	return &Store{db: db}, nil
+	s := &Store{db: db}
+	if err := s.initRBACDefaults(ctx); err != nil {
+		return nil, fmt.Errorf("init rbac defaults: %w", err)
+	}
+
+	return s, nil
 }
 
 func (s *Store) Close() {
@@ -184,41 +242,15 @@ func (s *Store) Close() {
 }
 
 func (s *Store) GetAccountByAPIKey(ctx context.Context, apiKey string) (*model.Account, error) {
-	var a model.Account
-	var id, createdAt, updatedAt string
-	var isAdmin, isActive int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, username, api_key, is_admin, is_active, created_at, updated_at
-		 FROM accounts WHERE api_key = ? AND is_active = 1`, apiKey,
-	).Scan(&id, &a.Username, &a.APIKey, &isAdmin, &isActive, &createdAt, &updatedAt)
+	acct, _, err := s.AuthenticateAPIKey(ctx, apiKey)
 	if err != nil {
 		return nil, err
 	}
-	a.ID = parseUUID(id)
-	a.IsAdmin = isAdmin == 1
-	a.IsActive = isActive == 1
-	a.CreatedAt = parseTime(createdAt)
-	a.UpdatedAt = parseTime(updatedAt)
-	return &a, nil
+	return acct, nil
 }
 
 func (s *Store) CreateAccount(ctx context.Context, username string) (*model.Account, error) {
-	apiKey := generateAPIKey()
-	id := uuid.New()
-	now := time.Now().UTC()
-
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO accounts (id, username, api_key) VALUES (?, ?, ?)`,
-		id.String(), username, apiKey,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return &model.Account{
-		ID: id, Username: username, APIKey: apiKey,
-		IsAdmin: false, IsActive: true, CreatedAt: now, UpdatedAt: now,
-	}, nil
+	return s.CreateAccountWithOptions(ctx, model.CreateAccountReq{Username: username})
 }
 
 func (s *Store) DeleteAccount(ctx context.Context, accountID uuid.UUID) error {
@@ -233,8 +265,10 @@ func (s *Store) ListAccounts(ctx context.Context, page, size int) ([]model.Accou
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, username, api_key, is_admin, is_active, created_at, updated_at
-		 FROM accounts ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		`SELECT id, username, api_key, remark, is_admin, is_active, expires_at,
+		        max_active_mailboxes, max_pinned_mailboxes, rate_limit, can_submit_domain,
+		        created_at, updated_at
+		 FROM accounts ORDER BY is_admin DESC, created_at DESC LIMIT ? OFFSET ?`,
 		size, (page-1)*size,
 	)
 	if err != nil {
@@ -244,20 +278,20 @@ func (s *Store) ListAccounts(ctx context.Context, page, size int) ([]model.Accou
 
 	var accounts []model.Account
 	for rows.Next() {
-		var a model.Account
-		var id, createdAt, updatedAt string
-		var isAdmin, isActive int
-		if err := rows.Scan(&id, &a.Username, &a.APIKey, &isAdmin, &isActive, &createdAt, &updatedAt); err != nil {
+		a, err := scanAccountRow(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		a.ID = parseUUID(id)
-		a.IsAdmin = isAdmin == 1
-		a.IsActive = isActive == 1
-		a.CreatedAt = parseTime(createdAt)
-		a.UpdatedAt = parseTime(updatedAt)
-		accounts = append(accounts, a)
+		accounts = append(accounts, *a)
 	}
-	return accounts, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	for i := range accounts {
+		_ = s.enrichAccountMetadata(ctx, &accounts[i])
+	}
+	return accounts, total, nil
 }
 
 func (s *Store) GetAdminAPIKey(ctx context.Context) (string, error) {
@@ -271,49 +305,31 @@ func (s *Store) GetAdminAPIKey(ctx context.Context) (string, error) {
 // ==================== Domain ====================
 
 func (s *Store) AddDomain(ctx context.Context, domain, hostname string) (*model.Domain, error) {
-	domain = strings.ToLower(domain)
-	result, err := s.db.ExecContext(ctx,
-		`INSERT INTO domains (domain, hostname, is_active, status) VALUES (?, ?, 1, 'active')`, domain, hostname,
-	)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := result.LastInsertId()
-	return &model.Domain{
-		ID: int(id), Domain: domain, Hostname: hostname, IsActive: true, Status: "active", CreatedAt: time.Now().UTC(),
-	}, nil
+	return s.AddDomainWithOwner(ctx, domain, hostname, "", true, nil)
 }
 
 func (s *Store) AddDomainPending(ctx context.Context, domain, hostname string) (*model.Domain, error) {
-	domain = strings.ToLower(domain)
-	result, err := s.db.ExecContext(ctx,
-		`INSERT INTO domains (domain, hostname, is_active, status) VALUES (?, ?, 0, 'pending')`, domain, hostname,
-	)
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "duplicate") {
-			return s.GetDomainByName(context.Background(), domain)
-		}
-		return nil, err
-	}
-	id, _ := result.LastInsertId()
-	return &model.Domain{
-		ID: int(id), Domain: domain, Hostname: hostname, IsActive: false, Status: "pending", CreatedAt: time.Now().UTC(),
-	}, nil
+	return s.AddDomainPendingWithOwner(ctx, domain, hostname, "", nil)
 }
 
 func (s *Store) ListDomains(ctx context.Context) ([]model.Domain, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, domain, hostname, is_active, status, created_at, mx_checked_at FROM domains ORDER BY created_at`)
+		`SELECT id, domain, hostname, is_active, status, owner_account_id, created_at, mx_checked_at FROM domains ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanDomains(rows)
+	domains, err := scanDomains(rows)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.attachDomainGroups(ctx, domains)
+	return domains, nil
 }
 
 func (s *Store) GetActiveDomains(ctx context.Context) ([]model.Domain, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, domain, hostname, is_active, status, created_at, mx_checked_at FROM domains WHERE is_active = 1`)
+		`SELECT id, domain, hostname, is_active, status, owner_account_id, created_at, mx_checked_at FROM domains WHERE is_active = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -326,9 +342,9 @@ func (s *Store) GetRandomActiveDomain(ctx context.Context) (*model.Domain, error
 	var isActive int
 	var createdAt, mxCheckedAt sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, domain, hostname, is_active, status, created_at, mx_checked_at FROM domains
+		`SELECT id, domain, hostname, is_active, status, owner_account_id, created_at, mx_checked_at FROM domains
 		 WHERE is_active = 1 ORDER BY RANDOM() LIMIT 1`,
-	).Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &createdAt, &mxCheckedAt)
+	).Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &d.OwnerAccountID, &createdAt, &mxCheckedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -343,10 +359,10 @@ func (s *Store) GetDomainByName(ctx context.Context, domain string) (*model.Doma
 	var isActive int
 	var createdAt, mxCheckedAt sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, domain, hostname, is_active, status, created_at, mx_checked_at
+		`SELECT id, domain, hostname, is_active, status, owner_account_id, created_at, mx_checked_at
 		 FROM domains WHERE domain = ? AND is_active = 1`,
 		strings.ToLower(domain),
-	).Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &createdAt, &mxCheckedAt)
+	).Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &d.OwnerAccountID, &createdAt, &mxCheckedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -361,9 +377,9 @@ func (s *Store) GetDomainByID(ctx context.Context, domainID int) (*model.Domain,
 	var isActive int
 	var createdAt, mxCheckedAt sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, domain, hostname, is_active, status, created_at, mx_checked_at FROM domains WHERE id = ?`,
+		`SELECT id, domain, hostname, is_active, status, owner_account_id, created_at, mx_checked_at FROM domains WHERE id = ?`,
 		domainID,
-	).Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &createdAt, &mxCheckedAt)
+	).Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &d.OwnerAccountID, &createdAt, &mxCheckedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +391,7 @@ func (s *Store) GetDomainByID(ctx context.Context, domainID int) (*model.Domain,
 
 func (s *Store) ListPendingDomains(ctx context.Context) ([]model.Domain, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, domain, hostname, is_active, status, created_at, mx_checked_at
+		`SELECT id, domain, hostname, is_active, status, owner_account_id, created_at, mx_checked_at
 		 FROM domains WHERE status = 'pending' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
@@ -914,7 +930,7 @@ func scanDomains(rows *sql.Rows) ([]model.Domain, error) {
 		var d model.Domain
 		var isActive int
 		var createdAt, mxCheckedAt sql.NullString
-		if err := rows.Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &createdAt, &mxCheckedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.Domain, &d.Hostname, &isActive, &d.Status, &d.OwnerAccountID, &createdAt, &mxCheckedAt); err != nil {
 			return nil, err
 		}
 		d.IsActive = isActive == 1

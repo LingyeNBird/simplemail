@@ -4,8 +4,12 @@ import type {
   Account,
   AddDomainResponse,
   AdminSettings,
+  APIKeyItem,
   CFCreateResponse,
+  CreateAccountInput,
+  CreateAPIKeyInput,
   Domain,
+  DomainGroup,
   EmailDetail,
   EmailSummary,
   Mailbox,
@@ -15,6 +19,7 @@ import type {
   RetainedMailDetail,
   RetainedMailSummary,
   Stats,
+  UpdateAccountInput,
 } from '@/types/api'
 
 const API_KEY_STORAGE = 'tm_apikey'
@@ -128,6 +133,35 @@ export const api = {
   async me(overrideKey?: string): Promise<Account> {
     if (isDemoMode()) return demoBackend.me(overrideKey ?? getStoredApiKey())
     return apiFetch<Account>('/api/me', {}, overrideKey)
+  },
+
+  async listKeys(opts?: QueryOptions): Promise<APIKeyItem[]> {
+    return dataCache.getOrFetch(
+      'myKeys',
+      async () => {
+        if (isDemoMode()) return demoBackend.listKeys()
+        const d = await apiFetch<{ data: APIKeyItem[] } | APIKeyItem[]>('/api/keys')
+        return Array.isArray(d) ? d : d.data || []
+      },
+      { ttlMs: 45_000, tags: ['keys'], force: opts?.force }
+    )
+  },
+
+  async createKey(body: CreateAPIKeyInput): Promise<APIKeyItem> {
+    const res = isDemoMode()
+      ? await demoBackend.createKey(body)
+      : await apiFetch<{ key: APIKeyItem }>('/api/keys', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }).then((d) => d.key)
+    dataCache.invalidate(['keys', 'accounts'])
+    return res
+  },
+
+  async deleteKey(keyId: string): Promise<void> {
+    if (isDemoMode()) await demoBackend.deleteKey(keyId)
+    else await apiFetch(`/api/keys/${keyId}`, { method: 'DELETE' })
+    dataCache.invalidate(['keys', 'accounts'])
   },
 
   async stats(opts?: QueryOptions): Promise<Stats> {
@@ -299,13 +333,24 @@ export const api = {
       )
     },
 
-    async createAccount(body: { username: string }): Promise<{ id: string; username: string; api_key: string }> {
+    async createAccount(body: CreateAccountInput): Promise<{ id: string; username: string; api_key: string; account?: Account }> {
       const res = isDemoMode()
-        ? await demoBackend.admin.createAccount(body.username)
-        : await apiFetch<{ id: string; username: string; api_key: string }>('/api/admin/accounts', {
+        ? await demoBackend.admin.createAccount(body)
+        : await apiFetch<{ id: string; username: string; api_key: string; account?: Account }>('/api/admin/accounts', {
             method: 'POST',
             body: JSON.stringify(body),
           })
+      dataCache.invalidate(['accounts', 'stats'])
+      return res
+    },
+
+    async updateAccount(id: string, body: UpdateAccountInput): Promise<Account> {
+      const res = isDemoMode()
+        ? await demoBackend.admin.updateAccount(id, body)
+        : await apiFetch<{ account: Account }>(`/api/admin/accounts/${id}`, {
+            method: 'PUT',
+            body: JSON.stringify(body),
+          }).then((d) => d.account)
       dataCache.invalidate(['accounts', 'stats'])
       return res
     },
@@ -314,6 +359,106 @@ export const api = {
       if (isDemoMode()) await demoBackend.admin.deleteAccount(id)
       else await apiFetch(`/api/admin/accounts/${id}`, { method: 'DELETE' })
       dataCache.invalidate(['accounts', 'stats'])
+    },
+
+    async listAccountMailboxes(accountId: string): Promise<Mailbox[]> {
+      if (isDemoMode()) return demoBackend.admin.listAccountMailboxes(accountId)
+      const d = await apiFetch<{ data: Mailbox[] }>(`/api/admin/accounts/${accountId}/mailboxes`)
+      return d.data || []
+    },
+
+    async createMailboxForAccount(
+      accountId: string,
+      body: { address?: string; domain?: string; remark?: string; is_pinned?: boolean }
+    ): Promise<Mailbox> {
+      const res = isDemoMode()
+        ? await demoBackend.admin.createMailboxForAccount(accountId, body)
+        : await apiFetch<{ mailbox: Mailbox }>(`/api/admin/accounts/${accountId}/mailboxes`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+          }).then((d) => d.mailbox)
+      dataCache.invalidate(['accounts', 'mailboxes', 'stats'])
+      return res
+    },
+
+    async deleteMailboxForAccount(accountId: string, mailboxId: string): Promise<void> {
+      if (isDemoMode()) await demoBackend.admin.deleteMailboxForAccount(accountId, mailboxId)
+      else await apiFetch(`/api/admin/accounts/${accountId}/mailboxes/${mailboxId}`, { method: 'DELETE' })
+      dataCache.invalidate(['accounts', 'mailboxes', 'stats'])
+    },
+
+    async listAccountKeys(accountId: string): Promise<APIKeyItem[]> {
+      if (isDemoMode()) return demoBackend.admin.listAccountKeys(accountId)
+      const d = await apiFetch<{ data: APIKeyItem[] }>(`/api/admin/accounts/${accountId}/keys`)
+      return d.data || []
+    },
+
+    async createAccountKey(accountId: string, body: CreateAPIKeyInput): Promise<APIKeyItem> {
+      const res = isDemoMode()
+        ? await demoBackend.admin.createAccountKey(accountId, body)
+        : await apiFetch<{ key: APIKeyItem }>(`/api/admin/accounts/${accountId}/keys`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+          }).then((d) => d.key)
+      dataCache.invalidate(['accounts', 'keys'])
+      return res
+    },
+
+    async deleteAccountKey(accountId: string, keyId: string): Promise<void> {
+      if (isDemoMode()) await demoBackend.admin.deleteAccountKey(accountId, keyId)
+      else await apiFetch(`/api/admin/accounts/${accountId}/keys/${keyId}`, { method: 'DELETE' })
+      dataCache.invalidate(['accounts', 'keys'])
+    },
+
+    async listDomainGroups(opts?: QueryOptions): Promise<DomainGroup[]> {
+      return dataCache.getOrFetch(
+        'domainGroups',
+        async () => {
+          if (isDemoMode()) return demoBackend.admin.listDomainGroups()
+          const d = await apiFetch<{ data: DomainGroup[] }>('/api/admin/domain-groups')
+          return d.data || []
+        },
+        { ttlMs: 60_000, tags: ['domainGroups', 'domains'], force: opts?.force }
+      )
+    },
+
+    async createDomainGroup(body: { name: string; description?: string; domain_ids?: number[] }): Promise<DomainGroup> {
+      const res = isDemoMode()
+        ? await demoBackend.admin.createDomainGroup(body)
+        : await apiFetch<{ group: DomainGroup }>('/api/admin/domain-groups', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          }).then((d) => d.group)
+      dataCache.invalidate(['domainGroups', 'domains'])
+      return res
+    },
+
+    async updateDomainGroup(id: number, body: { name?: string; description?: string; domain_ids?: number[] }): Promise<void> {
+      if (isDemoMode()) await demoBackend.admin.updateDomainGroup(id, body)
+      else {
+        await apiFetch(`/api/admin/domain-groups/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        })
+      }
+      dataCache.invalidate(['domainGroups', 'domains'])
+    },
+
+    async deleteDomainGroup(id: number): Promise<void> {
+      if (isDemoMode()) await demoBackend.admin.deleteDomainGroup(id)
+      else await apiFetch(`/api/admin/domain-groups/${id}`, { method: 'DELETE' })
+      dataCache.invalidate(['domainGroups', 'domains', 'accounts'])
+    },
+
+    async setDomainGroups(domainId: number, groupIds: number[]): Promise<void> {
+      if (isDemoMode()) await demoBackend.admin.setDomainGroups(domainId, groupIds)
+      else {
+        await apiFetch(`/api/admin/domains/${domainId}/groups`, {
+          method: 'PUT',
+          body: JSON.stringify({ group_ids: groupIds }),
+        })
+      }
+      dataCache.invalidate(['domainGroups', 'domains'])
     },
 
     async addDomain(body: { domain: string; hostname?: string }): Promise<AddDomainResponse> {

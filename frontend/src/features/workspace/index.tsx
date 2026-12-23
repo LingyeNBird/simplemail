@@ -101,7 +101,10 @@ function getSenderDisplay(sender?: string): { name: string; initial: string } {
 }
 
 export function WorkspacePage() {
-  const { demo } = useAuth()
+  const { demo, account } = useAuth()
+  const isReadOnlyKey = account?.current_key?.scope === 'read_only'
+  const cannotSelfCreate = !account?.is_admin && account?.max_active_mailboxes === 0
+  const cannotPin = !account?.is_admin && account?.max_pinned_mailboxes === 0
 
   const [mailboxes, setMailboxes] = React.useState<Mailbox[]>([])
   const [domains, setDomains] = React.useState<Domain[]>([])
@@ -391,6 +394,15 @@ export function WorkspacePage() {
     [domains]
   )
 
+  const createBlockedReason = isReadOnlyKey
+    ? '当前使用的是只读密钥，无法新建邮箱'
+    : cannotSelfCreate
+      ? '管理员已限制此账户自行新建邮箱，仅可使用已分配邮箱'
+      : activeDomainsCount === 0
+        ? '当前账户暂无可用域名'
+        : ''
+  const createDisabled = Boolean(createBlockedReason)
+
   return (
     <div className='flex h-full min-h-0 flex-col'>
       {/* Progressive 1 → 2 → 3 Pane Workspace: starts with Mailboxes only; opens Inbox on mailbox click; opens Reader on email click; both closable */}
@@ -421,32 +433,41 @@ export function WorkspacePage() {
             )}
           >
             <div className={cn('flex items-center gap-1.5', selectedMailboxId ? 'w-full' : 'sm:w-auto')}>
-              <Button
-                size='sm'
-                className={cn('h-8 text-xs', selectedMailboxId ? 'flex-1' : 'px-3.5')}
-                onClick={handleQuickCreateRandom}
-                disabled={quickCreating || activeDomainsCount === 0}
-              >
-                {quickCreating ? (
-                  <Loader2 className='size-3.5 animate-spin' />
-                ) : (
-                  <Plus className='size-3.5' />
-                )}
-                一键生成随机邮箱
-              </Button>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    size='icon-sm'
-                    variant='outline'
-                    onClick={() => setCreateDialogOpen(true)}
-                    disabled={activeDomainsCount === 0}
-                    aria-label='自定义邮箱'
-                  >
-                    <SlidersHorizontal className='size-3.5' />
-                  </Button>
+                  <span className={cn(selectedMailboxId ? 'flex-1' : 'inline-flex')}>
+                    <Button
+                      size='sm'
+                      className={cn('h-8 text-xs', selectedMailboxId ? 'w-full' : 'px-3.5')}
+                      onClick={handleQuickCreateRandom}
+                      disabled={quickCreating || createDisabled}
+                    >
+                      {quickCreating ? (
+                        <Loader2 className='size-3.5 animate-spin' />
+                      ) : (
+                        <Plus className='size-3.5' />
+                      )}
+                      一键生成随机邮箱
+                    </Button>
+                  </span>
                 </TooltipTrigger>
-                <TooltipContent>自定义前缀、域名与备注</TooltipContent>
+                {createBlockedReason && <TooltipContent>{createBlockedReason}</TooltipContent>}
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className='inline-flex'>
+                    <Button
+                      size='icon-sm'
+                      variant='outline'
+                      onClick={() => setCreateDialogOpen(true)}
+                      disabled={createDisabled}
+                      aria-label='自定义邮箱'
+                    >
+                      <SlidersHorizontal className='size-3.5' />
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{createBlockedReason || '自定义前缀、域名与备注'}</TooltipContent>
               </Tooltip>
             </div>
 
@@ -479,11 +500,19 @@ export function WorkspacePage() {
                     <Inbox className='size-5 text-muted-foreground' />
                   </div>
                   <p className='text-sm font-medium'>
-                    {mailboxes.length === 0 ? '暂无临时邮箱' : '无匹配的邮箱'}
+                    {mailboxes.length === 0
+                      ? cannotSelfCreate
+                        ? '暂无已分配的邮箱'
+                        : '暂无临时邮箱'
+                      : '无匹配的邮箱'}
                   </p>
                   <p className='mt-1 text-xs text-muted-foreground'>
                     {mailboxes.length === 0
-                      ? '点击上方按钮立即生成一个可用的临时邮箱'
+                      ? cannotSelfCreate
+                        ? '当前账户无自建权限，请联系管理员为您分配邮箱'
+                        : isReadOnlyKey
+                          ? '当前使用的是只读密钥，仅可查看已有邮箱'
+                          : '点击上方按钮立即生成一个可用的临时邮箱'
                       : '尝试修改筛选关键词'}
                   </p>
                 </div>
@@ -584,6 +613,7 @@ export function WorkspacePage() {
                                     复制地址
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
+                                    disabled={isReadOnlyKey || (!isPinned && cannotPin)}
                                     onClick={(e) => {
                                       e.stopPropagation()
                                       handleTogglePinMailbox(mb)
@@ -593,6 +623,7 @@ export function WorkspacePage() {
                                     {isPinned ? '取消永久固定' : '固定为永久邮箱'}
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
+                                    disabled={isReadOnlyKey}
                                     onClick={(e) => {
                                       e.stopPropagation()
                                       setRemarkTargetMailbox(mb)
@@ -604,6 +635,7 @@ export function WorkspacePage() {
                                   <DropdownMenuSeparator />
                                   <DropdownMenuItem
                                     variant='destructive'
+                                    disabled={isReadOnlyKey}
                                     onClick={(e) => {
                                       e.stopPropagation()
                                       setDeleteTargetMailbox(mb)
@@ -641,7 +673,7 @@ export function WorkspacePage() {
                               </span>
                             )}
 
-                            {!isPinned && ttl.expired && (
+                            {!isPinned && ttl.expired && !isReadOnlyKey && (
                               <RenewMailboxPopover
                                 mailbox={mb}
                                 onRenewed={(updated) => {
@@ -656,11 +688,12 @@ export function WorkspacePage() {
                                 size='icon-sm'
                                 variant='ghost'
                                 className='size-6 text-primary'
+                                disabled={isReadOnlyKey}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   handleTogglePinMailbox(mb)
                                 }}
-                                title='取消永久固定'
+                                title={isReadOnlyKey ? '只读密钥无法修改' : '取消永久固定'}
                               >
                                 <Pin className='size-3 fill-current' />
                               </Button>
@@ -675,15 +708,21 @@ export function WorkspacePage() {
                           <Copy className='size-3.5' />
                           复制邮箱地址
                         </ContextMenuItem>
-                        <ContextMenuItem onSelect={() => handleTogglePinMailbox(mb)}>
+                        <ContextMenuItem
+                          disabled={isReadOnlyKey || (!isPinned && cannotPin)}
+                          onSelect={() => handleTogglePinMailbox(mb)}
+                        >
                           {isPinned ? <PinOff className='size-3.5' /> : <Pin className='size-3.5' />}
                           {isPinned ? '取消永久固定' : '固定为永久邮箱'}
                         </ContextMenuItem>
-                        <ContextMenuItem onSelect={() => setRemarkTargetMailbox(mb)}>
+                        <ContextMenuItem
+                          disabled={isReadOnlyKey}
+                          onSelect={() => setRemarkTargetMailbox(mb)}
+                        >
                           <Tag className='size-3.5' />
                           {hasRemark ? '编辑备注' : '添加备注'}
                         </ContextMenuItem>
-                        {!isPinned && ttl.expired && (
+                        {!isPinned && ttl.expired && !isReadOnlyKey && (
                           <ContextMenuSub>
                             <ContextMenuSubTrigger>
                               <RotateCw className='size-3.5' />
@@ -704,6 +743,7 @@ export function WorkspacePage() {
                         <ContextMenuSeparator />
                         <ContextMenuItem
                           variant='destructive'
+                          disabled={isReadOnlyKey}
                           onSelect={() => setDeleteTargetMailbox(mb)}
                         >
                           <Trash2 className='size-3.5' />
@@ -954,7 +994,10 @@ export function WorkspacePage() {
 
                         {/* Inbox Email Right-Click Context Menu */}
                         <ContextMenuContent className='w-48'>
-                          <ContextMenuItem onSelect={() => handleToggleStar(item.id, !starred)}>
+                          <ContextMenuItem
+                            disabled={isReadOnlyKey}
+                            onSelect={() => handleToggleStar(item.id, !starred)}
+                          >
                             <Star
                               className={cn(
                                 'size-3.5',
@@ -986,6 +1029,7 @@ export function WorkspacePage() {
                           <ContextMenuSeparator />
                           <ContextMenuItem
                             variant='destructive'
+                            disabled={isReadOnlyKey}
                             onSelect={() => handleDeleteEmail(item.id)}
                           >
                             <Trash2 className='size-3.5' />
@@ -1036,6 +1080,7 @@ export function WorkspacePage() {
                       size='sm'
                       variant='outline'
                       className='h-7 px-2.5 text-xs'
+                      disabled={isReadOnlyKey}
                       onClick={() => handleToggleStar(emailDetail.id, !emailDetail.is_starred)}
                     >
                       <Star
@@ -1125,6 +1170,7 @@ export function WorkspacePage() {
                       size='sm'
                       variant='outline'
                       className='text-destructive hover:bg-destructive/10 hover:text-destructive h-7 px-2.5 text-xs'
+                      disabled={isReadOnlyKey}
                       onClick={() => handleDeleteEmail(emailDetail.id)}
                     >
                       <Trash2 className='size-3.5' />

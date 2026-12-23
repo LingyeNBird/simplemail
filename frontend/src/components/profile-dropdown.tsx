@@ -48,13 +48,23 @@ export function ProfileDropdown() {
       <DropdownMenuContent className='w-56' align='end' forceMount>
         <DropdownMenuLabel className='font-normal'>
           <div className='flex flex-col gap-1'>
-            <div className='flex items-center gap-1.5'>
+            <div className='flex flex-wrap items-center gap-1.5'>
               <p className='text-sm leading-none font-medium text-foreground'>
                 {account?.username || '用户'}
               </p>
               <span className='rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground'>
                 {account?.is_admin ? '管理员' : '普通用户'}
               </span>
+              {account?.current_key?.scope === 'read_only' && (
+                <span className='bg-warning/15 text-warning rounded px-1.5 py-0.5 text-[10px] font-medium'>
+                  只读
+                </span>
+              )}
+              {(account?.current_key?.allowed_domain_ids?.length ?? 0) > 0 && (
+                <span className='bg-info/15 text-info rounded px-1.5 py-0.5 text-[10px] font-medium'>
+                  限 {account?.current_key?.allowed_domain_ids.length} 域名
+                </span>
+              )}
             </div>
             <p className='font-mono text-[11px] leading-none text-muted-foreground truncate'>
               {apiKey ? `${apiKey.slice(0, 14)}••••` : '—'}

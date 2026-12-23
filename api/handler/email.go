@@ -9,6 +9,7 @@ import (
 	"tempmail/store"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type EmailHandler struct {
@@ -19,26 +20,44 @@ func NewEmailHandler(s *store.Store) *EmailHandler {
 	return &EmailHandler{store: s}
 }
 
-// GET /api/mailboxes/:mailbox_id/emails - 列出邮件
-func (h *EmailHandler) List(c *gin.Context) {
+func (h *EmailHandler) verifyMailboxAccess(c *gin.Context, mailboxID uuid.UUID) bool {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
+
+	mb, err := h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+		return false
+	}
+	if keyMeta != nil && len(keyMeta.AllowedDomainIDs) > 0 {
+		allowed, err := h.store.ResolveEffectiveDomainSet(c.Request.Context(), account, keyMeta)
+		if err != nil || (allowed != nil && !allowed[mb.DomainID]) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+			return false
+		}
+	}
+	return true
+}
+
+// GET /api/mailboxes/:id/emails - 列出邮件
+func (h *EmailHandler) List(c *gin.Context) {
 	mailboxID, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
 		return
 	}
-
-	// 验证邮箱归属
-	_, err = h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+	if !h.verifyMailboxAccess(c, mailboxID) {
 		return
 	}
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
-	if page < 1 { page = 1 }
-	if size < 1 || size > 100 { size = 20 }
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
 
 	emails, total, err := h.store.ListEmails(c.Request.Context(), mailboxID, page, size)
 	if err != nil {
@@ -54,19 +73,14 @@ func (h *EmailHandler) List(c *gin.Context) {
 	})
 }
 
-// GET /api/mailboxes/:mailbox_id/emails/:id - 读取邮件内容
+// GET /api/mailboxes/:id/emails/:email_id - 读取邮件内容
 func (h *EmailHandler) Get(c *gin.Context) {
-	account := middleware.GetAccount(c)
 	mailboxID, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
 		return
 	}
-
-	// 验证邮箱归属
-	_, err = h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+	if !h.verifyMailboxAccess(c, mailboxID) {
 		return
 	}
 
@@ -85,19 +99,14 @@ func (h *EmailHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"email": email})
 }
 
-// DELETE /api/mailboxes/:mailbox_id/emails/:id - 删除邮件
+// DELETE /api/mailboxes/:id/emails/:email_id - 删除邮件
 func (h *EmailHandler) Delete(c *gin.Context) {
-	account := middleware.GetAccount(c)
 	mailboxID, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
 		return
 	}
-
-	// 验证邮箱归属
-	_, err = h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+	if !h.verifyMailboxAccess(c, mailboxID) {
 		return
 	}
 
@@ -117,15 +126,12 @@ func (h *EmailHandler) Delete(c *gin.Context) {
 
 // PUT /api/mailboxes/:id/emails/:email_id/star - 收藏 / 取消收藏邮件
 func (h *EmailHandler) ToggleStar(c *gin.Context) {
-	account := middleware.GetAccount(c)
 	mailboxID, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
 		return
 	}
-
-	if _, err := h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+	if !h.verifyMailboxAccess(c, mailboxID) {
 		return
 	}
 

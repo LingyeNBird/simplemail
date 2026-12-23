@@ -3,6 +3,7 @@ package handler
 import (
 	"database/sql"
 	"fmt"
+	"math/rand"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"tempmail/store"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type MailboxHandler struct {
@@ -23,27 +25,51 @@ func NewMailboxHandler(s *store.Store) *MailboxHandler {
 	return &MailboxHandler{store: s}
 }
 
-// POST /api/mailboxes - 创建临时邮箱
-// 请求体字段均为可选：
-//   address — 本地部分（@ 前），为空则随机生成
-//   domain  — 指定域名（须是已激活域名），为空则随机选取
+func (h *MailboxHandler) ensureMailboxInKeyScope(c *gin.Context, mailboxID uuid.UUID, account *model.Account, keyMeta *model.APIKey) (*model.Mailbox, bool) {
+	mb, err := h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+		return nil, false
+	}
+	if keyMeta != nil && len(keyMeta.AllowedDomainIDs) > 0 {
+		allowed, err := h.store.ResolveEffectiveDomainSet(c.Request.Context(), account, keyMeta)
+		if err != nil || (allowed != nil && !allowed[mb.DomainID]) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+			return nil, false
+		}
+	}
+	return mb, true
+}
+
+// POST /api/mailboxes - 创建临时邮箱（校验配额上限 + 账号/Key 域名访问权限）
 func (h *MailboxHandler) Create(c *gin.Context) {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
+
+	// Quota enforcement for non-admin accounts
+	if !account.IsAdmin && account.MaxActiveMailboxes != nil {
+		limit := *account.MaxActiveMailboxes
+		if limit == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "该账号不允许自行新建邮箱，请使用管理员分配的邮箱"})
+			return
+		}
+		activeCount, _, err := h.store.CountAccountMailboxUsage(c.Request.Context(), account.ID)
+		if err == nil && activeCount >= limit {
+			c.JSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("已达到活跃邮箱数量上限（%d/%d）", activeCount, limit)})
+			return
+		}
+	}
 
 	var req struct {
 		Address string `json:"address"`
 		Domain  string `json:"domain"`
 		Remark  string `json:"remark"`
 	}
-	c.ShouldBindJSON(&req)
+	_ = c.ShouldBindJSON(&req)
 
-	address := strings.TrimSpace(req.Address)
-	if address == "" {
-		address = store.GenerateRandomAddress()
-	}
-	address = strings.ToLower(address)
+	customAddress := strings.ToLower(strings.TrimSpace(req.Address))
+	isRandomAddress := customAddress == ""
 
-	// 读取 TTL 设置
 	ttlMinutes := 30
 	if ttlStr, err := h.store.GetSetting(c.Request.Context(), "mailbox_ttl_minutes"); err == nil {
 		if n, err := strconv.Atoi(ttlStr); err == nil && n > 0 {
@@ -51,36 +77,87 @@ func (h *MailboxHandler) Create(c *gin.Context) {
 		}
 	}
 
-	// 确定域名：指定 or 随机
+	// Resolve effective domain set for (account, key)
+	allowedSet, err := h.store.ResolveEffectiveDomainSet(c.Request.Context(), account, keyMeta)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	var domainRecord *model.Domain
 	if d := strings.TrimSpace(strings.ToLower(req.Domain)); d != "" {
 		found, err := h.store.GetDomainByName(c.Request.Context(), d)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "domain not found or not active: " + d})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "域名不存在或未激活：" + d})
+			return
+		}
+		if allowedSet != nil && !allowedSet[found.ID] {
+			c.JSON(http.StatusForbidden, gin.H{"error": "无权使用该域名创建邮箱"})
 			return
 		}
 		domainRecord = found
 	} else {
-		found, err := h.store.GetRandomActiveDomain(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no active domains available"})
-			return
+		if allowedSet == nil {
+			found, err := h.store.GetRandomActiveDomain(c.Request.Context())
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "当前暂无可用的激活域名"})
+				return
+			}
+			domainRecord = found
+		} else {
+			activeDomains, err := h.store.GetActiveDomains(c.Request.Context())
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+			var candidates []model.Domain
+			for _, dom := range activeDomains {
+				if allowedSet[dom.ID] {
+					candidates = append(candidates, dom)
+				}
+			}
+			if len(candidates) == 0 {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "当前账号/密钥暂无可用的激活域名"})
+				return
+			}
+			picked := candidates[rand.Intn(len(candidates))]
+			domainRecord = &picked
 		}
-		domainRecord = found
 	}
-
-	fullAddress := fmt.Sprintf("%s@%s", address, domainRecord.Domain)
 
 	remark := strings.TrimSpace(req.Remark)
 	if len([]rune(remark)) > 64 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "remark must be at most 64 characters"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "备注最多 64 个字符"})
 		return
 	}
 
-	mailbox, err := h.store.CreateMailbox(c.Request.Context(), account.ID, address, domainRecord.ID, fullAddress, ttlMinutes, remark)
-	if err != nil {
-		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
-			c.JSON(http.StatusConflict, gin.H{"error": "address already taken, try again"})
+	maxAttempts := 1
+	if isRandomAddress {
+		maxAttempts = 5
+	}
+
+	var mailbox *model.Mailbox
+	var fullAddress string
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		address := customAddress
+		if isRandomAddress {
+			address = strings.ToLower(store.GenerateRandomAddress())
+		}
+		fullAddress = fmt.Sprintf("%s@%s", address, domainRecord.Domain)
+
+		mailbox, err = h.store.CreateMailbox(c.Request.Context(), account.ID, address, domainRecord.ID, fullAddress, ttlMinutes, remark)
+		if err == nil {
+			break
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
+			if isRandomAddress && attempt < maxAttempts-1 {
+				continue
+			}
+			if isRandomAddress {
+				c.JSON(http.StatusConflict, gin.H{"error": "随机生成的邮箱地址恰好冲突，请重新点击生成"})
+			} else {
+				c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("邮箱地址 %s 已被占用，请更换其他前缀或切换域名", fullAddress)})
+			}
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -90,9 +167,10 @@ func (h *MailboxHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"mailbox": mailbox})
 }
 
-// GET /api/mailboxes - 列出当前账号的邮箱
+// GET /api/mailboxes - 列出当前账号/Key 可见的邮箱
 func (h *MailboxHandler) List(c *gin.Context) {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
 	if page < 1 {
@@ -102,7 +180,17 @@ func (h *MailboxHandler) List(c *gin.Context) {
 		size = 20
 	}
 
-	mailboxes, total, err := h.store.ListMailboxes(c.Request.Context(), account.ID, page, size)
+	var allowedSet map[int]bool
+	if keyMeta != nil && len(keyMeta.AllowedDomainIDs) > 0 {
+		var err error
+		allowedSet, err = h.store.ResolveEffectiveDomainSet(c.Request.Context(), account, keyMeta)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
+	mailboxes, total, err := h.store.ListMailboxesFiltered(c.Request.Context(), account.ID, allowedSet, page, size)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -119,9 +207,14 @@ func (h *MailboxHandler) List(c *gin.Context) {
 // DELETE /api/mailboxes/:id - 删除邮箱
 func (h *MailboxHandler) Delete(c *gin.Context) {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 	id, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
+		return
+	}
+
+	if _, ok := h.ensureMailboxInKeyScope(c, id, account, keyMeta); !ok {
 		return
 	}
 
@@ -136,6 +229,7 @@ func (h *MailboxHandler) Delete(c *gin.Context) {
 // PUT /api/mailboxes/:id/renew - 续期已过期邮箱
 func (h *MailboxHandler) Renew(c *gin.Context) {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 	id, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
@@ -152,9 +246,8 @@ func (h *MailboxHandler) Renew(c *gin.Context) {
 		return
 	}
 
-	mailbox, err := h.store.GetMailbox(c.Request.Context(), id, account.ID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+	mailbox, ok := h.ensureMailboxInKeyScope(c, id, account, keyMeta)
+	if !ok {
 		return
 	}
 	if mailbox.ExpiresAt.After(time.Now().UTC()) {
@@ -174,9 +267,14 @@ func (h *MailboxHandler) Renew(c *gin.Context) {
 // PUT /api/mailboxes/:id/remark - 更新邮箱备注
 func (h *MailboxHandler) UpdateRemark(c *gin.Context) {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 	id, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
+		return
+	}
+
+	if _, ok := h.ensureMailboxInKeyScope(c, id, account, keyMeta); !ok {
 		return
 	}
 
@@ -201,12 +299,18 @@ func (h *MailboxHandler) UpdateRemark(c *gin.Context) {
 	c.JSON(http.StatusOK, model.UpdateMailboxRemarkResp{Mailbox: *updated})
 }
 
-// PUT /api/mailboxes/:id/pin - 切换邮箱永久标记
+// PUT /api/mailboxes/:id/pin - 切换邮箱永久标记（校验固定配额上限）
 func (h *MailboxHandler) Pin(c *gin.Context) {
 	account := middleware.GetAccount(c)
+	keyMeta := middleware.GetAPIKeyMeta(c)
 	id, err := parseUUID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
+		return
+	}
+
+	currentMb, ok := h.ensureMailboxInKeyScope(c, id, account, keyMeta)
+	if !ok {
 		return
 	}
 
@@ -216,6 +320,19 @@ func (h *MailboxHandler) Pin(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pin payload"})
 		return
+	}
+
+	if req.Pinned && !currentMb.IsPinned && !account.IsAdmin && account.MaxPinnedMailboxes != nil {
+		limit := *account.MaxPinnedMailboxes
+		if limit == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "该账号不允许永久固定邮箱"})
+			return
+		}
+		_, pinnedCount, err := h.store.CountAccountMailboxUsage(c.Request.Context(), account.ID)
+		if err == nil && pinnedCount >= limit {
+			c.JSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("已达到永久固定邮箱上限（%d/%d）", pinnedCount, limit)})
+			return
+		}
 	}
 
 	ttlMinutes := 30

@@ -50,11 +50,13 @@ export function CreateMailboxDialog({
   const [remark, setRemark] = React.useState('')
   const [selectedDomain, setSelectedDomain] = React.useState('__random__')
   const [submitting, setSubmitting] = React.useState(false)
+  const [errorMsg, setErrorMsg] = React.useState('')
 
   React.useEffect(() => {
     if (open) {
       setAddress('')
       setRemark('')
+      setErrorMsg('')
       if (defaultDomain && activeDomains.some((d) => d.domain === defaultDomain)) {
         setSelectedDomain(defaultDomain)
       } else {
@@ -72,6 +74,7 @@ export function CreateMailboxDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSubmitting(true)
+    setErrorMsg('')
     try {
       const payload: { address?: string; domain?: string; remark?: string } = {}
       if (address.trim()) payload.address = address.trim()
@@ -83,7 +86,9 @@ export function CreateMailboxDialog({
       onCreated(mb)
       onOpenChange(false)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '创建邮箱失败')
+      const msg = err instanceof Error ? err.message : '创建邮箱失败'
+      setErrorMsg(msg)
+      toast.error(msg)
     } finally {
       setSubmitting(false)
     }
@@ -110,7 +115,10 @@ export function CreateMailboxDialog({
                 id='mb-prefix'
                 placeholder='留空则随机生成'
                 value={address}
-                onChange={(e) => setAddress(e.target.value)}
+                onChange={(e) => {
+                  setAddress(e.target.value)
+                  if (errorMsg) setErrorMsg('')
+                }}
                 autoComplete='off'
                 autoFocus
                 className='font-mono text-sm'
@@ -119,7 +127,10 @@ export function CreateMailboxDialog({
                 type='button'
                 variant='outline'
                 size='icon'
-                onClick={() => setAddress(makeRandomLocalPart())}
+                onClick={() => {
+                  setAddress(makeRandomLocalPart())
+                  if (errorMsg) setErrorMsg('')
+                }}
                 title='随机填充前缀'
               >
                 <Dices className='size-4' />
@@ -130,7 +141,13 @@ export function CreateMailboxDialog({
 
           <div className='space-y-2'>
             <Label>选择域名</Label>
-            <Select value={selectedDomain} onValueChange={setSelectedDomain}>
+            <Select
+              value={selectedDomain}
+              onValueChange={(v) => {
+                setSelectedDomain(v)
+                if (errorMsg) setErrorMsg('')
+              }}
+            >
               <SelectTrigger>
                 <SelectValue placeholder='随机选取可用域名' />
               </SelectTrigger>
@@ -162,6 +179,12 @@ export function CreateMailboxDialog({
               {previewAddress}
             </div>
           </div>
+
+          {errorMsg && (
+            <div className='bg-destructive/10 border-destructive/25 text-destructive rounded-md border px-3 py-2 text-xs leading-relaxed'>
+              {errorMsg}
+            </div>
+          )}
 
           <DialogFooter>
             <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>

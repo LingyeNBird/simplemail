@@ -1,10 +1,21 @@
 import * as React from 'react'
-import { Check, Copy, Eye, EyeOff, Loader2, Shield, Trash2, UserPlus, Users } from 'lucide-react'
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  Settings2,
+  Shield,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuth } from '@/context/auth-context'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 import { api } from '@/lib/api'
 import { formatDateTime } from '@/lib/utils'
-import type { Account } from '@/types/api'
+import type { Account, Domain, DomainGroup } from '@/types/api'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,6 +34,7 @@ import { SearchInput } from '@/components/search-input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -33,29 +45,48 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { AccountDetailSheet } from '@/features/admin/accounts/components/account-detail-sheet'
 
 export function AdminAccountsPage() {
-  const [accounts, setAccounts] = React.useState<Account[]>([])
-  const [loading, setLoading] = React.useState(true)
-  const [search, setSearch] = React.useState('')
-  const [revealedIds, setRevealedIds] = React.useState<Set<string>>(new Set())
+  const { account: currentActor } = useAuth()
   const { copiedId, copy } = useCopyFeedback()
 
+  const [accounts, setAccounts] = React.useState<Account[]>([])
+  const [domains, setDomains] = React.useState<Domain[]>([])
+  const [groups, setGroups] = React.useState<DomainGroup[]>([])
+  const [loading, setLoading] = React.useState(true)
+  const [search, setSearch] = React.useState('')
+
+  const [editingAccount, setEditingAccount] = React.useState<Account | null>(null)
+  const [deleteTarget, setDeleteTarget] = React.useState<Account | null>(null)
+
+  // Create account dialog state (plain defaults, no presets)
   const [createOpen, setCreateOpen] = React.useState(false)
   const [newUsername, setNewUsername] = React.useState('')
+  const [newRemark, setNewRemark] = React.useState('')
+  const [newIsAdmin, setNewIsAdmin] = React.useState(false)
+  const [newGroupIds, setNewGroupIds] = React.useState<number[]>([])
+  const [newMaxActive, setNewMaxActive] = React.useState('')
+  const [newMaxPinned, setNewMaxPinned] = React.useState('')
+  const [newCanSubmit, setNewCanSubmit] = React.useState(true)
   const [creating, setCreating] = React.useState(false)
   const [createdAccount, setCreatedAccount] = React.useState<{
     username: string
     api_key: string
   } | null>(null)
 
-  const [deleteTarget, setDeleteTarget] = React.useState<Account | null>(null)
-
-  const loadAccounts = React.useCallback(async (force = false) => {
+  const loadData = React.useCallback(async (force = false) => {
     try {
-      const list = await api.admin.listAccounts(1, 100, { force })
-      setAccounts(list)
+      const [accts, doms, grps] = await Promise.all([
+        api.admin.listAccounts(1, 100, { force }),
+        api.listDomains({ force }),
+        api.admin.listDomainGroups({ force }),
+      ])
+      setAccounts(accts)
+      setDomains(doms)
+      setGroups(grps)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载账户列表失败')
     } finally {
@@ -64,45 +95,83 @@ export function AdminAccountsPage() {
   }, [])
 
   React.useEffect(() => {
-    loadAccounts()
-  }, [loadAccounts])
+    loadData()
+  }, [loadData])
 
-  usePageSync(['accounts'], () => {
-    loadAccounts(false)
+  usePageSync(['accounts', 'domains', 'domainGroups', 'keys'], () => {
+    loadData(false)
   })
+
+  const groupNameMap = React.useMemo(
+    () => new Map(groups.map((g) => [g.id, g.name])),
+    [groups]
+  )
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return accounts
-    return accounts.filter((a) => a.username.toLowerCase().includes(q))
+    return accounts.filter(
+      (a) =>
+        a.username.toLowerCase().includes(q) ||
+        (a.remark || '').toLowerCase().includes(q)
+    )
   }, [accounts, search])
 
-  const toggleReveal = (id: string) => {
-    setRevealedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  const handleCopy = async (text: string, id: string) => {
-    await copy(text, id, 'API Key 已复制')
+  const openCreateDialog = () => {
+    const defGroup = groups.find((g) => g.is_default)
+    setNewUsername('')
+    setNewRemark('')
+    setNewIsAdmin(false)
+    setNewGroupIds(defGroup ? [defGroup.id] : [])
+    setNewMaxActive('')
+    setNewMaxPinned('')
+    setNewCanSubmit(true)
+    setCreatedAccount(null)
+    setCreateOpen(true)
   }
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newUsername.trim()) return
+    const parsedActive = newMaxActive.trim() === '' ? null : Number(newMaxActive.trim())
+    const parsedPinned = newMaxPinned.trim() === '' ? null : Number(newMaxPinned.trim())
+    if (parsedActive !== null && (!Number.isInteger(parsedActive) || parsedActive < 0)) {
+      toast.warning('活跃邮箱上限须为 >= 0 的整数')
+      return
+    }
+    if (parsedPinned !== null && (!Number.isInteger(parsedPinned) || parsedPinned < 0)) {
+      toast.warning('永久固定上限须为 >= 0 的整数')
+      return
+    }
+
     setCreating(true)
     try {
-      const res = await api.admin.createAccount({ username: newUsername.trim() })
+      const res = await api.admin.createAccount({
+        username: newUsername.trim(),
+        remark: newRemark.trim(),
+        is_admin: newIsAdmin,
+        group_ids: newIsAdmin ? [] : newGroupIds,
+        max_active_mailboxes: parsedActive,
+        max_pinned_mailboxes: parsedPinned,
+        can_submit_domain: newCanSubmit,
+      })
       setCreatedAccount({ username: res.username, api_key: res.api_key })
       toast.success(`账户 ${res.username} 已创建`)
-      loadAccounts()
+      loadData(true)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '创建账户失败')
     } finally {
       setCreating(false)
+    }
+  }
+
+  const handleToggleActive = async (acct: Account, nextActive: boolean) => {
+    try {
+      const updated = await api.admin.updateAccount(acct.id, { is_active: nextActive })
+      setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
+      toast.success(nextActive ? `已解冻账户 ${acct.username}` : `已冻结账户 ${acct.username}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '更新状态失败')
     }
   }
 
@@ -113,26 +182,36 @@ export function AdminAccountsPage() {
     try {
       await api.admin.deleteAccount(target.id)
       setAccounts((prev) => prev.filter((a) => a.id !== target.id))
+      if (editingAccount?.id === target.id) setEditingAccount(null)
       toast.success(`已删除账户 ${target.username}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除账户失败')
     }
   }
 
+  const formatDomainSummary = (acct: Account) => {
+    if (acct.is_admin) return { label: '全部域名', tone: 'secondary' as const }
+    const gids = acct.group_ids || []
+    const dids = acct.domain_ids || []
+    if (gids.length === 0 && dids.length === 0) {
+      return { label: '未分配域名', tone: 'outline' as const }
+    }
+    if (gids.length === 1 && dids.length === 0) {
+      return { label: groupNameMap.get(gids[0]) || '1 个分组', tone: 'info' as const }
+    }
+    const parts: string[] = []
+    if (gids.length > 0) parts.push(`${gids.length} 组`)
+    if (dids.length > 0) parts.push(`${dids.length} 域`)
+    return { label: parts.join(' + '), tone: 'info' as const }
+  }
+
   return (
-    <PageShell size='narrow'>
+    <PageShell>
       <PageHeader
         title='账户管理'
-        description='创建团队成员或自动化脚本专用账户，集中管理 API Key。'
+        description='管理多账户角色、冻结/有效期、域名分组授权、配额上限与多把 API Key。'
         actions={
-          <Button
-            size='sm'
-            onClick={() => {
-              setNewUsername('')
-              setCreatedAccount(null)
-              setCreateOpen(true)
-            }}
-          >
+          <Button size='sm' onClick={openCreateDialog}>
             <UserPlus className='size-4' />
             创建账户
           </Button>
@@ -144,7 +223,7 @@ export function AdminAccountsPage() {
           <SearchInput
             value={search}
             onChange={setSearch}
-            placeholder='搜索用户名...'
+            placeholder='搜索用户名或备注...'
             className='w-full sm:w-64'
           />
           <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
@@ -158,30 +237,51 @@ export function AdminAccountsPage() {
               <TableRow className='hover:bg-transparent'>
                 <TableHead className='pl-4'>用户</TableHead>
                 <TableHead>角色</TableHead>
-                <TableHead>API Key</TableHead>
-                <TableHead className='hidden sm:table-cell'>创建时间</TableHead>
+                <TableHead>域名空间</TableHead>
+                <TableHead className='hidden md:table-cell'>配额与密钥</TableHead>
+                <TableHead>状态</TableHead>
                 <TableHead className='pr-4 text-right'>操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={5} className='py-12 text-center'>
+                  <TableCell colSpan={6} className='py-12 text-center'>
                     <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
                   </TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className='py-12 text-center text-sm text-muted-foreground'>
+                  <TableCell colSpan={6} className='py-12 text-center text-sm text-muted-foreground'>
                     暂无匹配账户
                   </TableCell>
                 </TableRow>
               ) : (
                 filtered.map((acct) => {
-                  const key = acct.api_key || ''
-                  const revealed = revealedIds.has(acct.id)
+                  const isSelf = currentActor?.id === acct.id
+                  const isExpired = Boolean(
+                    acct.expires_at && new Date(acct.expires_at).getTime() < Date.now()
+                  )
+                  const domSummary = formatDomainSummary(acct)
+                  const activeCap =
+                    acct.max_active_mailboxes !== null && acct.max_active_mailboxes !== undefined
+                      ? acct.max_active_mailboxes === 0
+                        ? '禁建'
+                        : `${acct.active_mailboxes_count ?? 0}/${acct.max_active_mailboxes}`
+                      : `${acct.active_mailboxes_count ?? 0}/∞`
+                  const pinCap =
+                    acct.max_pinned_mailboxes !== null && acct.max_pinned_mailboxes !== undefined
+                      ? acct.max_pinned_mailboxes === 0
+                        ? '禁固'
+                        : `${acct.pinned_mailboxes_count ?? 0}/${acct.max_pinned_mailboxes}`
+                      : `${acct.pinned_mailboxes_count ?? 0}/∞`
+
                   return (
-                    <TableRow key={acct.id}>
+                    <TableRow
+                      key={acct.id}
+                      className='cursor-pointer'
+                      onClick={() => setEditingAccount(acct)}
+                    >
                       <TableCell className='pl-4'>
                         <div className='flex items-center gap-2.5'>
                           <Avatar className='size-8 border'>
@@ -189,9 +289,22 @@ export function AdminAccountsPage() {
                               {acct.username.slice(0, 2).toUpperCase()}
                             </AvatarFallback>
                           </Avatar>
-                          <span className='font-medium'>{acct.username}</span>
+                          <div className='min-w-0'>
+                            <div className='flex items-center gap-1.5 font-medium'>
+                              <span className='truncate'>{acct.username}</span>
+                              {isSelf && (
+                                <Badge variant='outline' className='text-[10px]'>
+                                  当前
+                                </Badge>
+                              )}
+                            </div>
+                            <div className='truncate text-xs text-muted-foreground'>
+                              {acct.remark || `创建于 ${formatDateTime(acct.created_at)}`}
+                            </div>
+                          </div>
                         </div>
                       </TableCell>
+
                       <TableCell>
                         {acct.is_admin ? (
                           <Badge variant='warning'>
@@ -202,56 +315,67 @@ export function AdminAccountsPage() {
                           <Badge variant='secondary'>普通用户</Badge>
                         )}
                       </TableCell>
+
                       <TableCell>
-                        {key ? (
-                          <div className='inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1'>
-                            <code className='font-mono text-xs'>
-                              {revealed ? key : `${key.slice(0, 10)}••••••••`}
-                            </code>
-                            <Button
-                              size='icon-sm'
-                              variant='ghost'
-                              className='size-6'
-                              onClick={() => toggleReveal(acct.id)}
-                              title={revealed ? '隐藏' : '显示'}
-                            >
-                              {revealed ? <EyeOff className='size-3' /> : <Eye className='size-3' />}
-                            </Button>
-                            <Button
-                              size='icon-sm'
-                              variant='ghost'
-                              className='size-6'
-                              onClick={() => handleCopy(key, acct.id)}
-                              title='复制密钥'
-                            >
-                              {copiedId === acct.id ? (
-                                <Check className='size-3 text-success' />
-                              ) : (
-                                <Copy className='size-3' />
-                              )}
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className='text-xs text-muted-foreground'>—</span>
-                        )}
+                        <Badge variant={domSummary.tone}>{domSummary.label}</Badge>
                       </TableCell>
-                      <TableCell className='hidden text-xs text-muted-foreground sm:table-cell'>
-                        {formatDateTime(acct.created_at)}
+
+                      <TableCell className='hidden md:table-cell'>
+                        <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums'>
+                          <span>邮箱 {activeCap}</span>
+                          <span className='opacity-40'>·</span>
+                          <span>固定 {pinCap}</span>
+                          <span className='opacity-40'>·</span>
+                          <span className='inline-flex items-center gap-1'>
+                            <KeyRound className='size-3' />
+                            {acct.keys_count ?? 1}
+                          </span>
+                        </div>
                       </TableCell>
-                      <TableCell className='pr-4 text-right'>
-                        {!acct.is_admin ? (
+
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <div className='flex items-center gap-2'>
+                          <Switch
+                            checked={acct.is_active !== false}
+                            disabled={isSelf}
+                            onCheckedChange={(checked) => handleToggleActive(acct, checked)}
+                            aria-label={`切换 ${acct.username} 启用状态`}
+                          />
+                          {isExpired ? (
+                            <Badge variant='destructive' className='text-[10px]'>
+                              已过期
+                            </Badge>
+                          ) : acct.is_active === false ? (
+                            <span className='text-xs text-destructive'>已冻结</span>
+                          ) : (
+                            <span className='text-xs text-muted-foreground'>正常</span>
+                          )}
+                        </div>
+                      </TableCell>
+
+                      <TableCell className='pr-4 text-right' onClick={(e) => e.stopPropagation()}>
+                        <div className='inline-flex items-center gap-1'>
                           <Button
                             size='sm'
                             variant='ghost'
-                            className='text-destructive hover:bg-destructive/10 hover:text-destructive h-8 px-2.5 text-xs'
-                            onClick={() => setDeleteTarget(acct)}
+                            className='h-8 px-2.5 text-xs'
+                            onClick={() => setEditingAccount(acct)}
                           >
-                            <Trash2 className='size-3.5' />
-                            删除
+                            <Settings2 className='size-3.5' />
+                            配置
                           </Button>
-                        ) : (
-                          <span className='text-xs text-muted-foreground'>系统保护</span>
-                        )}
+                          {!isSelf && (
+                            <Button
+                              size='icon-sm'
+                              variant='ghost'
+                              className='text-destructive hover:bg-destructive/10 hover:text-destructive size-8'
+                              onClick={() => setDeleteTarget(acct)}
+                              title='删除账户'
+                            >
+                              <Trash2 className='size-3.5' />
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   )
@@ -262,17 +386,29 @@ export function AdminAccountsPage() {
         </CardContent>
       </Card>
 
+      {/* Account Detail Drawer */}
+      <AccountDetailSheet
+        account={editingAccount}
+        domains={domains}
+        groups={groups}
+        onOpenChange={(open) => !open && setEditingAccount(null)}
+        onUpdated={(updated) => {
+          setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
+          setEditingAccount(updated)
+        }}
+      />
+
       {/* Create Account Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className='sm:max-w-md'>
           <DialogHeader>
             <DialogTitle>创建新账户</DialogTitle>
-            <DialogDescription>创建后系统将自动签发唯一的 API Key。</DialogDescription>
+            <DialogDescription>创建后系统将自动签发主 API Key，后续可在抽屉中增配多把密钥。</DialogDescription>
           </DialogHeader>
 
           {createdAccount ? (
             <div className='space-y-4'>
-              <div className='bg-success/10 border-success/25 rounded-lg border p-4 space-y-2'>
+              <div className='bg-success/10 border-success/25 space-y-2 rounded-lg border p-4'>
                 <div className='text-sm font-medium text-success'>
                   账户 {createdAccount.username} 创建成功
                 </div>
@@ -281,7 +417,7 @@ export function AdminAccountsPage() {
                   <Button
                     size='icon-sm'
                     variant='ghost'
-                    onClick={() => handleCopy(createdAccount.api_key, 'new-acct')}
+                    onClick={() => copy(createdAccount.api_key, 'new-acct', 'API Key 已复制')}
                   >
                     {copiedId === 'new-acct' ? (
                       <Check className='size-3.5 text-success' />
@@ -297,16 +433,101 @@ export function AdminAccountsPage() {
             </div>
           ) : (
             <form onSubmit={handleCreate} className='space-y-4'>
-              <div className='space-y-2'>
-                <Label htmlFor='new-username'>用户名</Label>
-                <Input
-                  id='new-username'
-                  placeholder='例如 qa_automation（2–64 位）'
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  autoFocus
-                />
+              <div className='grid grid-cols-2 gap-3'>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='new-username' className='text-xs'>
+                    用户名
+                  </Label>
+                  <Input
+                    id='new-username'
+                    placeholder='2–64 位字符'
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='new-remark' className='text-xs'>
+                    备注（可选）
+                  </Label>
+                  <Input
+                    id='new-remark'
+                    placeholder='用途或归属人'
+                    value={newRemark}
+                    onChange={(e) => setNewRemark(e.target.value)}
+                  />
+                </div>
               </div>
+
+              <div className='flex items-center justify-between rounded-lg border px-3 py-2.5'>
+                <span className='text-xs font-medium'>设为管理员</span>
+                <Switch checked={newIsAdmin} onCheckedChange={setNewIsAdmin} />
+              </div>
+
+              {!newIsAdmin && (
+                <>
+                  <div className='space-y-1.5'>
+                    <Label className='text-xs'>可用域名分组</Label>
+                    <div className='flex flex-wrap gap-2'>
+                      {groups.map((g) => (
+                        <label
+                          key={g.id}
+                          className='hover:bg-muted/40 flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs'
+                        >
+                          <Checkbox
+                            checked={newGroupIds.includes(g.id)}
+                            onCheckedChange={(checked) =>
+                              setNewGroupIds((prev) =>
+                                checked
+                                  ? Array.from(new Set([...prev, g.id]))
+                                  : prev.filter((id) => id !== g.id)
+                              )
+                            }
+                          />
+                          <span>{g.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='new-max-active' className='text-xs'>
+                        活跃邮箱上限
+                      </Label>
+                      <Input
+                        id='new-max-active'
+                        type='number'
+                        min={0}
+                        placeholder='留空不限，0=禁建'
+                        value={newMaxActive}
+                        onChange={(e) => setNewMaxActive(e.target.value)}
+                        className='h-8 text-xs'
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='new-max-pinned' className='text-xs'>
+                        永久固定上限
+                      </Label>
+                      <Input
+                        id='new-max-pinned'
+                        type='number'
+                        min={0}
+                        placeholder='留空不限，0=禁固'
+                        value={newMaxPinned}
+                        onChange={(e) => setNewMaxPinned(e.target.value)}
+                        className='h-8 text-xs'
+                      />
+                    </div>
+                  </div>
+
+                  <div className='flex items-center justify-between rounded-lg border px-3 py-2.5'>
+                    <span className='text-xs font-medium'>允许自行提交域名</span>
+                    <Switch checked={newCanSubmit} onCheckedChange={setNewCanSubmit} />
+                  </div>
+                </>
+              )}
+
               <DialogFooter>
                 <Button type='button' variant='outline' onClick={() => setCreateOpen(false)}>
                   取消
@@ -327,7 +548,7 @@ export function AdminAccountsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>删除账户 {deleteTarget?.username}？</AlertDialogTitle>
             <AlertDialogDescription>
-              删除后该账户的 API Key 将立即失效，其名下的临时邮箱数据也会一并清理。
+              删除后该账户名下的所有 API Key 将立即失效，其创建的临时邮箱数据也会一并清理。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

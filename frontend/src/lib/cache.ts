@@ -1,4 +1,13 @@
-export type CacheTag = 'domains' | 'mailboxes' | 'stats' | 'accounts' | 'settings' | 'retained' | 'emails'
+export type CacheTag =
+  | 'domains'
+  | 'domainGroups'
+  | 'mailboxes'
+  | 'stats'
+  | 'accounts'
+  | 'keys'
+  | 'settings'
+  | 'retained'
+  | 'emails'
 
 interface CacheEntry<T> {
   value: T

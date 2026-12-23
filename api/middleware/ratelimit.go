@@ -9,14 +9,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// rateLimitEntry tracks request counts for a single key.
 type rateLimitEntry struct {
 	count   int64
 	resetAt time.Time
 }
 
-// InMemoryRateLimiter implements rate limiting using an in-memory map.
-// For lightweight/single-instance deployments, this replaces Redis.
 type InMemoryRateLimiter struct {
 	mu      sync.Mutex
 	entries map[string]*rateLimitEntry
@@ -30,7 +27,6 @@ func NewInMemoryRateLimiter(limit int, windowSeconds int) *InMemoryRateLimiter {
 		limit:   int64(limit),
 		window:  time.Duration(windowSeconds) * time.Second,
 	}
-	// Background cleanup of expired entries every 5 minutes
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
@@ -41,30 +37,36 @@ func NewInMemoryRateLimiter(limit int, windowSeconds int) *InMemoryRateLimiter {
 	return rl
 }
 
-// Allow checks if a request should be allowed and returns remaining count.
-func (rl *InMemoryRateLimiter) Allow(key string) (allowed bool, remaining int64, resetAt time.Time) {
+// AllowWithLimit checks rate limit using a caller-specified limit (<=0 falls back to global default).
+func (rl *InMemoryRateLimiter) AllowWithLimit(key string, customLimit int64) (allowed bool, effectiveLimit int64, remaining int64, resetAt time.Time) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	now := time.Now()
+	effectiveLimit = rl.limit
+	if customLimit > 0 {
+		effectiveLimit = customLimit
+	}
 
+	now := time.Now()
 	entry, exists := rl.entries[key]
 	if !exists || now.After(entry.resetAt) {
-		// New window
 		rl.entries[key] = &rateLimitEntry{
 			count:   1,
 			resetAt: now.Add(rl.window),
 		}
-		return true, rl.limit - 1, now.Add(rl.window)
+		rem := effectiveLimit - 1
+		if rem < 0 {
+			rem = 0
+		}
+		return true, effectiveLimit, rem, now.Add(rl.window)
 	}
 
 	entry.count++
-	remaining = rl.limit - entry.count
+	remaining = effectiveLimit - entry.count
 	if remaining < 0 {
 		remaining = 0
 	}
-
-	return entry.count <= rl.limit, remaining, entry.resetAt
+	return entry.count <= effectiveLimit, effectiveLimit, remaining, entry.resetAt
 }
 
 func (rl *InMemoryRateLimiter) cleanup() {
@@ -78,28 +80,37 @@ func (rl *InMemoryRateLimiter) cleanup() {
 	}
 }
 
-// RateLimit returns a Gin middleware using in-memory rate limiting.
+// RateLimit enforces per-account rate limits (falling back to global limit when unset).
 func RateLimit(rl *InMemoryRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Use API Key as rate limit key
-		key := c.GetHeader("Authorization")
-		if key == "" {
-			key = c.Query("api_key")
-		}
-		if key == "" {
-			key = c.ClientIP()
+		var customLimit int64
+		key := ""
+
+		if acct := GetAccount(c); acct != nil {
+			key = "acct:" + acct.ID.String()
+			if acct.RateLimit != nil && *acct.RateLimit > 0 {
+				customLimit = int64(*acct.RateLimit)
+			}
+		} else {
+			key = c.GetHeader("Authorization")
+			if key == "" {
+				key = c.Query("api_key")
+			}
+			if key == "" {
+				key = c.ClientIP()
+			}
 		}
 
-		allowed, remaining, resetAt := rl.Allow(key)
+		allowed, limit, remaining, resetAt := rl.AllowWithLimit(key, customLimit)
 
-		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", rl.limit))
+		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", limit))
 		c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
 		c.Header("X-RateLimit-Reset", fmt.Sprintf("%d", resetAt.Unix()))
 
 		if !allowed {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error":       "rate limit exceeded",
-				"limit":       rl.limit,
+				"limit":       limit,
 				"retry_after": int(rl.window.Seconds()),
 			})
 			return

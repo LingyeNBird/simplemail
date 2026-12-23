@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -10,9 +11,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const AccountKey = "account"
+const (
+	AccountKey       = "account"
+	APIKeyContextKey = "api_key_meta"
+)
 
-// Auth API Key 认证中间件
+// Auth API Key 认证中间件（支持多密钥、过期检查、冻结拦截与只读作用域校验）
 func Auth(s *store.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey := c.GetHeader("Authorization")
@@ -20,7 +24,6 @@ func Auth(s *store.Store) gin.HandlerFunc {
 			apiKey = c.Query("api_key")
 		}
 
-		// 支持 Bearer token 格式
 		apiKey = strings.TrimPrefix(apiKey, "Bearer ")
 		apiKey = strings.TrimSpace(apiKey)
 
@@ -31,15 +34,34 @@ func Auth(s *store.Store) gin.HandlerFunc {
 			return
 		}
 
-		account, err := s.GetAccountByAPIKey(c.Request.Context(), apiKey)
+		account, keyMeta, err := s.AuthenticateAPIKey(c.Request.Context(), apiKey)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "invalid api_key",
-			})
+			switch {
+			case errors.Is(err, store.ErrAccountFrozen):
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "该账号已被冻结，请联系管理员"})
+			case errors.Is(err, store.ErrAccountExpired):
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "该账号已过有效期"})
+			case errors.Is(err, store.ErrKeyExpired):
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "该 API Key 已过期"})
+			default:
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid api_key"})
+			}
 			return
 		}
 
+		// Read-only key blocks all mutating API requests
+		if keyMeta != nil && keyMeta.Scope == "read_only" {
+			method := c.Request.Method
+			if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+					"error": "当前 API Key 仅限只读访问，无法执行写入或删除操作",
+				})
+				return
+			}
+		}
+
 		c.Set(AccountKey, account)
+		c.Set(APIKeyContextKey, keyMeta)
 		c.Next()
 	}
 }
@@ -68,4 +90,16 @@ func GetAccount(c *gin.Context) *model.Account {
 		return nil
 	}
 	return a
+}
+
+func GetAPIKeyMeta(c *gin.Context) *model.APIKey {
+	val, exists := c.Get(APIKeyContextKey)
+	if !exists {
+		return nil
+	}
+	k, ok := val.(*model.APIKey)
+	if !ok {
+		return nil
+	}
+	return k
 }

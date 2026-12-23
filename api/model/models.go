@@ -9,23 +9,59 @@ import (
 // ==================== 数据模型 ====================
 
 type Account struct {
-	ID        uuid.UUID `json:"id"`
-	Username  string    `json:"username"`
-	APIKey    string    `json:"api_key"`
-	IsAdmin   bool      `json:"is_admin"`
-	IsActive  bool      `json:"is_active"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID                 uuid.UUID  `json:"id"`
+	Username           string     `json:"username"`
+	APIKey             string     `json:"api_key"`
+	Remark             string     `json:"remark"`
+	IsAdmin            bool       `json:"is_admin"`
+	IsActive           bool       `json:"is_active"`
+	ExpiresAt          *time.Time `json:"expires_at,omitempty"`
+	MaxActiveMailboxes *int       `json:"max_active_mailboxes,omitempty"`
+	MaxPinnedMailboxes *int       `json:"max_pinned_mailboxes,omitempty"`
+	RateLimit          *int       `json:"rate_limit,omitempty"`
+	CanSubmitDomain    bool       `json:"can_submit_domain"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+
+	// Computed / joined metadata (populated on list/detail/me responses)
+	GroupIDs             []int `json:"group_ids,omitempty"`
+	DomainIDs            []int `json:"domain_ids,omitempty"`
+	ActiveMailboxesCount int   `json:"active_mailboxes_count"`
+	PinnedMailboxesCount int   `json:"pinned_mailboxes_count"`
+	KeysCount            int   `json:"keys_count"`
+}
+
+type APIKey struct {
+	ID               uuid.UUID  `json:"id"`
+	AccountID        uuid.UUID  `json:"account_id"`
+	Name             string     `json:"name"`
+	KeyValue         string     `json:"key_value"`
+	Scope            string     `json:"scope"` // read_write | read_only
+	AllowedDomainIDs []int      `json:"allowed_domain_ids"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+}
+
+type DomainGroup struct {
+	ID          int       `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	IsDefault   bool      `json:"is_default"`
+	DomainIDs   []int     `json:"domain_ids"`
+	DomainCount int       `json:"domain_count"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Domain struct {
-	ID          int        `json:"id"`
-	Domain      string     `json:"domain"`
-	Hostname    string     `json:"hostname"`
-	IsActive    bool       `json:"is_active"`
-	Status      string     `json:"status"` // active | pending | disabled
-	CreatedAt   time.Time  `json:"created_at"`
-	MxCheckedAt *time.Time `json:"mx_checked_at,omitempty"`
+	ID             int        `json:"id"`
+	Domain         string     `json:"domain"`
+	Hostname       string     `json:"hostname"`
+	IsActive       bool       `json:"is_active"`
+	Status         string     `json:"status"` // active | pending | disabled
+	OwnerAccountID string     `json:"owner_account_id,omitempty"`
+	GroupIDs       []int      `json:"group_ids,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	MxCheckedAt    *time.Time `json:"mx_checked_at,omitempty"`
 }
 
 type Stats struct {
@@ -65,7 +101,52 @@ type Email struct {
 // ==================== 请求/响应 ====================
 
 type CreateAccountReq struct {
-	Username string `json:"username" binding:"required,min=2,max=64"`
+	Username           string     `json:"username" binding:"required,min=2,max=64"`
+	Remark             string     `json:"remark"`
+	IsAdmin            bool       `json:"is_admin"`
+	ExpiresAt          *time.Time `json:"expires_at"`
+	MaxActiveMailboxes *int       `json:"max_active_mailboxes"`
+	MaxPinnedMailboxes *int       `json:"max_pinned_mailboxes"`
+	RateLimit          *int       `json:"rate_limit"`
+	CanSubmitDomain    *bool      `json:"can_submit_domain"`
+	GroupIDs           []int      `json:"group_ids"`
+	DomainIDs          []int      `json:"domain_ids"`
+}
+
+type UpdateAccountReq struct {
+	Remark             *string    `json:"remark"`
+	IsAdmin            *bool      `json:"is_admin"`
+	IsActive           *bool      `json:"is_active"`
+	ClearExpiresAt     bool       `json:"clear_expires_at"`
+	ExpiresAt          *time.Time `json:"expires_at"`
+	ClearMaxActive     bool       `json:"clear_max_active_mailboxes"`
+	MaxActiveMailboxes *int       `json:"max_active_mailboxes"`
+	ClearMaxPinned     bool       `json:"clear_max_pinned_mailboxes"`
+	MaxPinnedMailboxes *int       `json:"max_pinned_mailboxes"`
+	ClearRateLimit     bool       `json:"clear_rate_limit"`
+	RateLimit          *int       `json:"rate_limit"`
+	CanSubmitDomain    *bool      `json:"can_submit_domain"`
+	GroupIDs           *[]int     `json:"group_ids"`
+	DomainIDs          *[]int     `json:"domain_ids"`
+}
+
+type CreateAPIKeyReq struct {
+	Name             string     `json:"name"`
+	Scope            string     `json:"scope"` // read_write | read_only
+	AllowedDomainIDs []int      `json:"allowed_domain_ids"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+}
+
+type CreateDomainGroupReq struct {
+	Name        string `json:"name" binding:"required,min=1,max=64"`
+	Description string `json:"description"`
+	DomainIDs   []int  `json:"domain_ids"`
+}
+
+type UpdateDomainGroupReq struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	DomainIDs   *[]int  `json:"domain_ids"`
 }
 
 type CreateAccountResp struct {

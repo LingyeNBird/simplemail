@@ -1,11 +1,52 @@
+export interface CurrentKeyMeta {
+  id: string
+  name: string
+  scope: 'read_write' | 'read_only'
+  allowed_domain_ids: number[]
+  expires_at?: string | null
+}
+
 export interface Account {
   id: string
   username: string
   api_key?: string
+  remark?: string
   is_admin: boolean
   is_active?: boolean
+  expires_at?: string | null
+  max_active_mailboxes?: number | null
+  max_pinned_mailboxes?: number | null
+  rate_limit?: number | null
+  can_submit_domain?: boolean
+  group_ids?: number[]
+  domain_ids?: number[]
+  active_mailboxes_count?: number
+  pinned_mailboxes_count?: number
+  keys_count?: number
+  current_key?: CurrentKeyMeta
   created_at: string
   updated_at?: string
+}
+
+export interface APIKeyItem {
+  id: string
+  account_id: string
+  name: string
+  key_value: string
+  scope: 'read_write' | 'read_only'
+  allowed_domain_ids: number[]
+  expires_at?: string | null
+  created_at: string
+}
+
+export interface DomainGroup {
+  id: number
+  name: string
+  description: string
+  is_default: boolean
+  domain_ids: number[]
+  domain_count: number
+  created_at: string
 }
 
 export interface Domain {
@@ -14,8 +55,47 @@ export interface Domain {
   hostname: string
   is_active: boolean
   status: 'active' | 'pending' | 'disabled' | string
+  owner_account_id?: string
+  group_ids?: number[]
   created_at: string
   mx_checked_at?: string | null
+}
+
+export interface CreateAccountInput {
+  username: string
+  remark?: string
+  is_admin?: boolean
+  expires_at?: string | null
+  max_active_mailboxes?: number | null
+  max_pinned_mailboxes?: number | null
+  rate_limit?: number | null
+  can_submit_domain?: boolean
+  group_ids?: number[]
+  domain_ids?: number[]
+}
+
+export interface UpdateAccountInput {
+  remark?: string
+  is_admin?: boolean
+  is_active?: boolean
+  clear_expires_at?: boolean
+  expires_at?: string | null
+  clear_max_active_mailboxes?: boolean
+  max_active_mailboxes?: number | null
+  clear_max_pinned_mailboxes?: boolean
+  max_pinned_mailboxes?: number | null
+  clear_rate_limit?: boolean
+  rate_limit?: number | null
+  can_submit_domain?: boolean
+  group_ids?: number[]
+  domain_ids?: number[]
+}
+
+export interface CreateAPIKeyInput {
+  name?: string
+  scope?: 'read_write' | 'read_only'
+  allowed_domain_ids?: number[]
+  expires_at?: string | null
 }
 
 export interface Stats {

@@ -1,9 +1,25 @@
 import * as React from 'react'
-import { Check, Copy, Eye, EyeOff, KeyRound, Terminal } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, Globe, KeyRound, Loader2, Plus, Terminal, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { useAuth } from '@/context/auth-context'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { api } from '@/lib/api'
+import { formatDateTime } from '@/lib/utils'
+import type { APIKeyItem, Domain } from '@/types/api'
+import { CreateApiKeyDialog } from '@/components/create-api-key-dialog'
+import { usePageSync } from '@/components/layout/keep-alive-pages'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/layout/page-shell'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -34,11 +50,23 @@ const ENDPOINTS: EndpointDoc[] = [
     method: 'GET',
     path: '/api/me',
     title: '验证身份与当前账号',
-    description: '支持 Authorization: Bearer <API_KEY> 请求头或 ?api_key=<API_KEY> 查询参数认证。',
+    description: '支持 Authorization: Bearer <API_KEY> 请求头或 ?api_key=<API_KEY> 查询参数认证，同时返回当前密钥权限与账户配额。',
     buildCode: (base, key) => ({
       curl: `curl -s "${base}/api/me" \\\n  -H "Authorization: Bearer ${key}"`,
       python: `import requests\n\nr = requests.get(\n    "${base}/api/me",\n    headers={"Authorization": "Bearer ${key}"},\n    timeout=10,\n)\nprint(r.status_code, r.json())`,
       javascript: `const res = await fetch("${base}/api/me", {\n  headers: { Authorization: "Bearer ${key}" },\n});\nconsole.log(await res.json());`,
+    }),
+  },
+  {
+    id: 'my-keys',
+    method: 'POST',
+    path: '/api/keys',
+    title: '创建多密钥（支持只读与域名子集）',
+    description: '为当前账号签发独立 API Key，支持 scope（read_write / read_only）、allowed_domain_ids 与 expires_at；配套 GET /api/keys 与 DELETE /api/keys/:key_id。',
+    buildCode: (base, key) => ({
+      curl: `curl -s -X POST "${base}/api/keys" \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"name":"CI 只读","scope":"read_only","allowed_domain_ids":[1]}'`,
+      python: `import requests\n\nr = requests.post(\n    "${base}/api/keys",\n    headers={"Authorization": "Bearer ${key}"},\n    json={"name": "CI 只读", "scope": "read_only", "allowed_domain_ids": [1]},\n)\nprint(r.json()["key"])`,
+      javascript: `const res = await fetch("${base}/api/keys", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${key}", "Content-Type": "application/json" },\n  body: JSON.stringify({ name: "CI 只读", scope: "read_only", allowed_domain_ids: [1] }),\n});\nconsole.log(await res.json());`,
     }),
   },
   {
@@ -186,6 +214,32 @@ const ENDPOINTS: EndpointDoc[] = [
     }),
   },
   {
+    id: 'admin-account-update',
+    method: 'PUT',
+    path: '/api/admin/accounts/:id',
+    title: '配置账户域名授权、配额与角色',
+    description: '管理员可修改账户角色、冻结状态、有效期、域名分组/单域名白名单与邮箱配额；并可通过 POST /api/admin/accounts/:id/mailboxes 代建指定邮箱。',
+    adminOnly: true,
+    buildCode: (base, key) => ({
+      curl: `curl -s -X PUT "${base}/api/admin/accounts/<ACCOUNT_ID>" \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"group_ids":[1],"max_active_mailboxes":10,"max_pinned_mailboxes":2}'`,
+      python: `import requests\n\nr = requests.put(\n    "${base}/api/admin/accounts/<ACCOUNT_ID>",\n    headers={"Authorization": "Bearer ${key}"},\n    json={"group_ids": [1], "max_active_mailboxes": 10, "max_pinned_mailboxes": 2},\n)\nprint(r.json())`,
+      javascript: `await fetch("${base}/api/admin/accounts/<ACCOUNT_ID>", {\n  method: "PUT",\n  headers: { Authorization: "Bearer ${key}", "Content-Type": "application/json" },\n  body: JSON.stringify({ group_ids: [1], max_active_mailboxes: 10, max_pinned_mailboxes: 2 }),\n});`,
+    }),
+  },
+  {
+    id: 'admin-domain-groups',
+    method: 'POST',
+    path: '/api/admin/domain-groups',
+    title: '管理域名分组',
+    description: '创建自定义域名分组并绑定域名集合；配套 GET/PUT/DELETE /api/admin/domain-groups/:id（需管理员权限）。',
+    adminOnly: true,
+    buildCode: (base, key) => ({
+      curl: `curl -s -X POST "${base}/api/admin/domain-groups" \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"name":"VIP 洁净组","domain_ids":[1,2]}'`,
+      python: `import requests\n\nr = requests.post(\n    "${base}/api/admin/domain-groups",\n    headers={"Authorization": "Bearer ${key}"},\n    json={"name": "VIP 洁净组", "domain_ids": [1, 2]},\n)\nprint(r.json())`,
+      javascript: `await fetch("${base}/api/admin/domain-groups", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${key}", "Content-Type": "application/json" },\n  body: JSON.stringify({ name: "VIP 洁净组", domain_ids: [1, 2] }),\n});`,
+    }),
+  },
+  {
     id: 'cf-create',
     method: 'POST',
     path: '/api/admin/domains/cf-create',
@@ -264,23 +318,71 @@ const ENDPOINTS: EndpointDoc[] = [
 ]
 
 export function ApiDocsPage() {
-  const { apiKey } = useAuth()
-  const [revealKey, setRevealKey] = React.useState(false)
+  const { apiKey, account } = useAuth()
+  const isReadOnlyKey = account?.current_key?.scope === 'read_only'
+  const [keys, setKeys] = React.useState<APIKeyItem[]>([])
+  const [domains, setDomains] = React.useState<Domain[]>([])
+  const [loadingKeys, setLoadingKeys] = React.useState(true)
+  const [revealedIds, setRevealedIds] = React.useState<Record<string, boolean>>({})
+  const [createKeyOpen, setCreateKeyOpen] = React.useState(false)
+  const [revokeTarget, setRevokeTarget] = React.useState<APIKeyItem | null>(null)
   const [lang, setLang] = React.useState<CodeLang>('curl')
   const { copiedId, copy } = useCopyFeedback()
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://your-host'
   const displayKey = apiKey || 'YOUR_API_KEY'
 
+  const loadKeyData = React.useCallback(async (force = false) => {
+    try {
+      const [keyList, domList] = await Promise.all([
+        api.listKeys({ force }),
+        api.listDomains({ force }),
+      ])
+      setKeys(keyList)
+      setDomains(domList)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '加载密钥列表失败')
+    } finally {
+      setLoadingKeys(false)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    loadKeyData()
+  }, [loadKeyData])
+
+  usePageSync(['keys', 'domains'], () => {
+    loadKeyData(false)
+  })
+
+  const domainMap = React.useMemo(() => {
+    const m = new Map<number, string>()
+    for (const d of domains) m.set(d.id, d.domain)
+    return m
+  }, [domains])
+
   const handleCopy = async (text: string, id: string, label = '已复制到剪贴板') => {
     await copy(text, id, label)
+  }
+
+  const handleRevokeKey = async () => {
+    if (!revokeTarget) return
+    const target = revokeTarget
+    setRevokeTarget(null)
+    try {
+      await api.deleteKey(target.id)
+      setKeys((prev) => prev.filter((k) => k.id !== target.id))
+      toast.success(`密钥「${target.name}」已吊销`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '吊销密钥失败')
+    }
   }
 
   return (
     <PageShell>
       <PageHeader
         title='API 与密钥'
-        description='使用 API Key 自动化创建临时邮箱、轮询验证码与管理域名池。'
+        description='管理账户下的多个 API 密钥，并使用代码示例自动化收发验证。'
         actions={
           <div className='bg-muted inline-flex w-fit items-center rounded-lg p-1'>
             {(['curl', 'python', 'javascript'] as const).map((item) => (
@@ -301,51 +403,152 @@ export function ApiDocsPage() {
         }
       />
 
-      {/* API Key Vault Card */}
+      {/* Multi-API-Key Vault Card (bounded height so growing keys never push API docs down) */}
       <Card>
         <CardHeader className='pb-3'>
-          <div className='flex items-center justify-between gap-2'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
             <div>
               <CardTitle className='flex items-center gap-2 text-base'>
-                <KeyRound className='size-4' />
-                我的 API Key
+                <KeyRound className='size-4 text-primary' />
+                我的 API 密钥
+                <Badge variant='secondary' className='font-mono text-[11px]'>
+                  {keys.length}
+                </Badge>
               </CardTitle>
               <CardDescription className='mt-1'>
-                所有示例代码已自动注入您的当前密钥，请妥善保管切勿公开提交到代码仓库。
+                可为不同脚本或设备签发独立密钥，支持只读权限、限定域名子集与有效期。下方示例自动注入当前登录密钥。
               </CardDescription>
             </div>
+            <Button
+              size='sm'
+              disabled={isReadOnlyKey}
+              onClick={() => setCreateKeyOpen(true)}
+              title={isReadOnlyKey ? '只读密钥无法签发新密钥' : undefined}
+            >
+              <Plus className='size-4' />
+              创建新密钥
+            </Button>
           </div>
         </CardHeader>
-        <CardContent className='space-y-3'>
-          <div className='bg-muted/50 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5'>
-            <code className='font-mono text-sm text-foreground break-all'>
-              {revealKey ? displayKey : `${displayKey.slice(0, 10)}${'•'.repeat(20)}`}
-            </code>
-            <div className='flex items-center gap-1.5'>
-              <Button
-                size='sm'
-                variant='ghost'
-                className='h-8 px-2.5 text-xs'
-                onClick={() => setRevealKey((v) => !v)}
-              >
-                {revealKey ? <EyeOff className='size-3.5' /> : <Eye className='size-3.5' />}
-                {revealKey ? '隐藏' : '显示'}
-              </Button>
+        <CardContent>
+          {loadingKeys ? (
+            <div className='flex items-center justify-center py-8'>
+              <Loader2 className='size-5 animate-spin text-muted-foreground' />
+            </div>
+          ) : keys.length === 0 ? (
+            <div className='bg-muted/40 flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5'>
+              <code className='font-mono text-sm text-foreground break-all'>
+                {`${displayKey.slice(0, 10)}${'•'.repeat(20)}`}
+              </code>
               <Button
                 size='sm'
                 variant='outline'
                 className='h-8 px-2.5 text-xs'
                 onClick={() => handleCopy(displayKey, 'vault-key', 'API Key 已复制')}
               >
-                {copiedId === 'vault-key' ? (
-                  <Check className='size-3.5 text-success' />
-                ) : (
-                  <Copy className='size-3.5' />
-                )}
-                复制密钥
+                <Copy className='size-3.5' />
+                复制当前密钥
               </Button>
             </div>
-          </div>
+          ) : (
+            <div className='max-h-[340px] divide-y overflow-y-auto rounded-lg border'>
+              {keys.map((k) => {
+                const isCurrent = k.key_value === apiKey || k.id === account?.current_key?.id
+                const revealed = Boolean(revealedIds[k.id])
+                const expired = Boolean(k.expires_at && new Date(k.expires_at).getTime() <= Date.now())
+                const domIds = k.allowed_domain_ids || []
+                const domNames = domIds.map((id) => domainMap.get(id) || `#${id}`)
+                return (
+                  <div
+                    key={k.id}
+                    className='flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between'
+                  >
+                    <div className='min-w-0 space-y-1'>
+                      <div className='flex flex-wrap items-center gap-1.5'>
+                        <span className='text-sm font-medium text-foreground'>{k.name || 'API 密钥'}</span>
+                        {isCurrent && (
+                          <Badge variant='info' className='text-[10px]'>
+                            当前使用
+                          </Badge>
+                        )}
+                        <Badge
+                          variant={k.scope === 'read_only' ? 'warning' : 'secondary'}
+                          className='text-[10px]'
+                        >
+                          {k.scope === 'read_only' ? '仅只读' : '读写'}
+                        </Badge>
+                        {domIds.length > 0 ? (
+                          <Badge
+                            variant='outline'
+                            className='gap-1 text-[10px]'
+                            title={domNames.join(', ')}
+                          >
+                            <Globe className='size-2.5' />
+                            限 {domIds.length === 1 ? domNames[0] : `${domIds.length} 个域名`}
+                          </Badge>
+                        ) : (
+                          <span className='text-[11px] text-muted-foreground'>全部可用域名</span>
+                        )}
+                        {k.expires_at && (
+                          <Badge variant={expired ? 'destructive' : 'outline'} className='text-[10px]'>
+                            {expired ? '已过期' : `至 ${formatDateTime(k.expires_at)}`}
+                          </Badge>
+                        )}
+                      </div>
+                      <code className='block truncate font-mono text-xs text-muted-foreground'>
+                        {revealed ? k.key_value : `${k.key_value.slice(0, 12)}${'•'.repeat(16)}`}
+                      </code>
+                    </div>
+
+                    <div className='flex shrink-0 items-center gap-1'>
+                      <Button
+                        size='sm'
+                        variant='ghost'
+                        className='h-7 px-2 text-xs'
+                        onClick={() =>
+                          setRevealedIds((prev) => ({ ...prev, [k.id]: !prev[k.id] }))
+                        }
+                      >
+                        {revealed ? <EyeOff className='size-3.5' /> : <Eye className='size-3.5' />}
+                        {revealed ? '隐藏' : '显示'}
+                      </Button>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        className='h-7 px-2 text-xs'
+                        onClick={() => handleCopy(k.key_value, `key-${k.id}`, 'API Key 已复制')}
+                      >
+                        {copiedId === `key-${k.id}` ? (
+                          <Check className='size-3.5 text-success' />
+                        ) : (
+                          <Copy className='size-3.5' />
+                        )}
+                        复制
+                      </Button>
+                      <Button
+                        size='icon-sm'
+                        variant='ghost'
+                        className='text-muted-foreground hover:text-destructive size-7'
+                        disabled={isReadOnlyKey || isCurrent || keys.length <= 1}
+                        title={
+                          isReadOnlyKey
+                            ? '只读密钥无法吊销密钥'
+                            : isCurrent
+                              ? '无法吊销当前正在登录使用的密钥'
+                              : keys.length <= 1
+                                ? '至少保留 1 个密钥'
+                                : '吊销此密钥'
+                        }
+                        onClick={() => setRevokeTarget(k)}
+                      >
+                        <Trash2 className='size-3.5' />
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -420,6 +623,37 @@ export function ApiDocsPage() {
           })}
         </div>
       </div>
+
+      <CreateApiKeyDialog
+        open={createKeyOpen}
+        onOpenChange={setCreateKeyOpen}
+        availableDomains={domains}
+        onSubmit={async (input) => {
+          const created = await api.createKey(input)
+          setKeys((prev) => [...prev, created])
+          return created
+        }}
+      />
+
+      <AlertDialog open={Boolean(revokeTarget)} onOpenChange={(o) => !o && setRevokeTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>吊销密钥「{revokeTarget?.name}」？</AlertDialogTitle>
+            <AlertDialogDescription>
+              吊销后使用该密钥的所有脚本和客户端将立即失效，此操作不可撤销。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
+              onClick={handleRevokeKey}
+            >
+              确认吊销
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   )
 }
