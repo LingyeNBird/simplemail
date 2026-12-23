@@ -26,13 +26,13 @@ while true; do
         echo "$RESP" | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
-for d in data.get('hash_domains', []):
+for d in (data.get('hash_domains') or []):
     print(f\"{d}     OK\")
 " > /etc/postfix/virtual_domains.new
         echo "$RESP" | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
-for line in data.get('regexp_lines', []):
+for line in (data.get('regexp_lines') or []):
     print(line)
 " > /etc/postfix/virtual_domains_regexp.new
 

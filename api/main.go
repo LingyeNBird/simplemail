@@ -370,10 +370,10 @@ func main() {
 }
 
 func buildRetainedRegexpLines(patterns []string) []string {
-	if len(patterns) == 0 {
-		return nil
-	}
 	lines := make([]string, 0, len(patterns))
+	if len(patterns) == 0 {
+		return lines
+	}
 	for _, p := range patterns {
 		p = strings.ToLower(strings.TrimSpace(p))
 		if p == "" {

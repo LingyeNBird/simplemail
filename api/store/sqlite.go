@@ -146,7 +146,11 @@ func New(ctx context.Context, dbPath string) (*Store, error) {
 	}
 	// Run idempotent column migrations on existing DBs
 	for _, m := range migrations {
-		db.ExecContext(ctx, m)
+		if _, err := db.ExecContext(ctx, m); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+				return nil, fmt.Errorf("migrate schema (%s): %w", m, err)
+			}
+		}
 	}
 
 	// Migrate: backfill hostname from old smtp_hostname setting
@@ -428,7 +432,7 @@ func (s *Store) GetStats(ctx context.Context) (*model.Stats, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 		  (SELECT COUNT(*) FROM mailboxes),
-		  (SELECT COUNT(*) FROM mailboxes WHERE expires_at > datetime('now')),
+		  (SELECT COUNT(*) FROM mailboxes WHERE is_pinned = 1 OR datetime(expires_at) > datetime('now')),
 		  (SELECT COUNT(*) FROM emails),
 		  (SELECT COUNT(*) FROM domains WHERE is_active = 1),
 		  (SELECT COUNT(*) FROM domains WHERE status = 'pending'),
@@ -629,7 +633,7 @@ func (s *Store) SetMailboxPinned(ctx context.Context, mailboxID uuid.UUID, accou
 
 func (s *Store) DeleteExpiredMailboxes(ctx context.Context) (int64, error) {
 	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM mailboxes WHERE expires_at < datetime('now') AND is_pinned = 0`)
+		`DELETE FROM mailboxes WHERE datetime(expires_at) < datetime('now') AND is_pinned = 0`)
 	if err != nil {
 		return 0, err
 	}
