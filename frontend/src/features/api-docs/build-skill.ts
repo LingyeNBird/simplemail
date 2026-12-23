@@ -92,7 +92,7 @@ curl -sS -X DELETE "$BASE/api/mailboxes/$MB_ID" -H "$AUTH"
 | --- | --- | --- | --- |
 | \`POST\` | \`/api/mailboxes\` | Create a temporary mailbox | \`{"address":"optional-prefix","domain":"optional.domain","remark":"optional <=64 chars"}\` (all optional; empty prefix auto-generates with collision retry) |
 | \`GET\` | \`/api/mailboxes\` | List mailboxes owned by current account (filtered by key domain scope) | \`?page=1&size=20\` |
-| \`PUT\` | \`/api/mailboxes/:id/renew\` | Renew an expired mailbox | \`{"minutes":30}\` (1–1440) |
+| \`PUT\` | \`/api/mailboxes/:id/renew\` | Extend an active mailbox's TTL or restore an expired mailbox | \`{"minutes":30}\` (1–1440; extends from \`max(now, expires_at)\`) |
 | \`PUT\` | \`/api/mailboxes/:id/pin\` | Pin permanently (skip TTL cleanup) or unpin | \`{"pinned":true}\` |
 | \`PUT\` | \`/api/mailboxes/:id/remark\` | Set or clear mailbox label/remark | \`{"remark":"Stripe test"}\` (<=64 chars) |
 | \`DELETE\` | \`/api/mailboxes/:id\` | Permanently delete mailbox and all its emails | — |

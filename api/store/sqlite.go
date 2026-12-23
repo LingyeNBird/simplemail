@@ -580,7 +580,16 @@ func (s *Store) RenewMailbox(ctx context.Context, mailboxID uuid.UUID, accountID
 		ttlMinutes = 30
 	}
 
-	expiresAt := time.Now().UTC().Add(time.Duration(ttlMinutes) * time.Minute)
+	current, err := s.GetMailbox(ctx, mailboxID, accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	base := time.Now().UTC()
+	if current.ExpiresAt.After(base) {
+		base = current.ExpiresAt
+	}
+	expiresAt := base.Add(time.Duration(ttlMinutes) * time.Minute)
 	result, err := s.db.ExecContext(ctx,
 		`UPDATE mailboxes SET expires_at = ? WHERE id = ? AND account_id = ?`,
 		expiresAt.Format(time.RFC3339), mailboxID.String(), accountID.String(),

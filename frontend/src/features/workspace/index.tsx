@@ -7,6 +7,7 @@ import {
   Copy,
   FileText,
   Inbox,
+  Infinity as InfinityIcon,
   KeyRound,
   Loader2,
   MailOpen,
@@ -521,7 +522,7 @@ export function WorkspacePage() {
                   const [localPart, domainPart] = splitAddress(mb.full_address)
                   const hasRemark = Boolean(mb.remark?.trim())
                   const isPinned = Boolean(mb.is_pinned)
-                  const ttl = getRemainingInfo(mb.expires_at)
+                  const ttl = getRemainingInfo(mb.expires_at, mb.created_at)
                   const isSelected = mb.id === selectedMailboxId
 
                   return (
@@ -651,51 +652,78 @@ export function WorkspacePage() {
 
                           <div className='flex items-center justify-between gap-2 pt-0.5'>
                             {isPinned ? (
-                              <span className='inline-flex items-center gap-1 text-[11px] font-medium text-primary'>
-                                <Pin className='size-3 fill-current' />
+                              <span className='inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary'>
+                                <InfinityIcon className='size-3.5' />
                                 永久固定
                               </span>
                             ) : (
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-1 text-[11px] font-medium',
-                                  ttl.expired
-                                    ? 'text-destructive'
-                                    : ttl.urgent
+                              <div className='flex min-w-0 flex-1 items-center gap-2'>
+                                <span
+                                  className={cn(
+                                    'inline-flex shrink-0 items-center gap-1 text-[11px] font-medium tabular-nums',
+                                    ttl.expired
                                       ? 'text-destructive'
-                                      : ttl.warning
-                                        ? 'text-warning'
-                                        : 'text-muted-foreground'
+                                      : ttl.urgent
+                                        ? 'text-destructive'
+                                        : ttl.warning
+                                          ? 'text-warning'
+                                          : 'text-muted-foreground'
+                                  )}
+                                >
+                                  <Clock className='size-3' />
+                                  {ttl.label}
+                                </span>
+                                {!ttl.expired && (
+                                  <div
+                                    className='bg-muted/80 h-1.5 min-w-6 flex-1 overflow-hidden rounded-full'
+                                    title={`剩余有效时长 ${ttl.progress}%`}
+                                  >
+                                    <div
+                                      style={{ width: `${ttl.progress}%` }}
+                                      className={cn(
+                                        'h-full rounded-full transition-[width] duration-300',
+                                        ttl.urgent
+                                          ? 'bg-destructive'
+                                          : ttl.warning
+                                            ? 'bg-warning'
+                                            : 'bg-success'
+                                      )}
+                                    />
+                                  </div>
                                 )}
-                              >
-                                <Clock className='size-3' />
-                                {ttl.label}
-                              </span>
+                              </div>
                             )}
 
-                            {!isPinned && ttl.expired && !isReadOnlyKey && (
+                            {!isPinned && !isReadOnlyKey && (
                               <RenewMailboxPopover
                                 mailbox={mb}
+                                expired={ttl.expired}
+                                canPin={!cannotPin}
                                 onRenewed={(updated) => {
                                   setMailboxes((prev) =>
-                                    prev.map((item) => (item.id === updated.id ? updated : item))
+                                    prev
+                                      .map((item) => (item.id === updated.id ? updated : item))
+                                      .sort(
+                                        (a, b) =>
+                                          Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned))
+                                      )
                                   )
                                 }}
                               />
                             )}
-                            {isPinned && (
+                            {isPinned && !isReadOnlyKey && (
                               <Button
-                                size='icon-sm'
-                                variant='ghost'
-                                className='size-6 text-primary'
-                                disabled={isReadOnlyKey}
+                                size='sm'
+                                variant='outline'
+                                className='h-6 shrink-0 px-2 text-[11px]'
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   handleTogglePinMailbox(mb)
                                 }}
-                                title={isReadOnlyKey ? '只读密钥无法修改' : '取消永久固定'}
+                                title='取消永久固定'
                               >
-                                <Pin className='size-3 fill-current' />
+                                <PinOff className='size-3' />
+                                解除
                               </Button>
                             )}
                           </div>
@@ -722,7 +750,7 @@ export function WorkspacePage() {
                           <Tag className='size-3.5' />
                           {hasRemark ? '编辑备注' : '添加备注'}
                         </ContextMenuItem>
-                        {!isPinned && ttl.expired && !isReadOnlyKey && (
+                        {!isPinned && !isReadOnlyKey && (
                           <ContextMenuSub>
                             <ContextMenuSubTrigger>
                               <RotateCw className='size-3.5' />
@@ -734,9 +762,17 @@ export function WorkspacePage() {
                                   key={p.minutes}
                                   onSelect={() => handleQuickRenewMailbox(mb, p.minutes)}
                                 >
-                                  {p.label}
+                                  {ttl.expired ? p.label : `+${p.label}`}
                                 </ContextMenuItem>
                               ))}
+                              <ContextMenuSeparator />
+                              <ContextMenuItem
+                                disabled={cannotPin}
+                                onSelect={() => handleTogglePinMailbox(mb)}
+                              >
+                                <InfinityIcon className='size-3.5' />
+                                永久
+                              </ContextMenuItem>
                             </ContextMenuSubContent>
                           </ContextMenuSub>
                         )}

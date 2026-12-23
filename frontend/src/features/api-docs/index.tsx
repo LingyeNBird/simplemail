@@ -99,8 +99,8 @@ const ENDPOINTS: EndpointDoc[] = [
     group: '临时邮箱',
     method: 'PUT',
     path: '/api/mailboxes/:id/renew',
-    title: '续期已过期邮箱',
-    description: '仅允许对已过期邮箱续期，minutes 范围 1–1440 分钟。',
+    title: '续期 / 延长邮箱',
+    description: '延长未过期邮箱的有效期，或恢复已过期邮箱（在剩余时间或当前时刻基础上顺延，minutes 范围 1–1440 分钟）。',
     buildCode: (base, key) => ({
       curl: `curl -s -X PUT "${base}/api/mailboxes/<MAILBOX_ID>/renew" \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"minutes": 30}'`,
       python: `import requests\n\nr = requests.put(\n    "${base}/api/mailboxes/<MAILBOX_ID>/renew",\n    headers={"Authorization": "Bearer ${key}"},\n    json={"minutes": 30},\n)\nprint(r.json())`,

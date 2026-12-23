@@ -795,7 +795,11 @@ export const demoBackend = {
     assertWritable(key)
     const mb = demoMailboxes.find((m) => m.id === id)
     if (!mb) throw new Error('mailbox not found')
-    mb.expires_at = new Date(Date.now() + minutes * min).toISOString()
+    if (mb.is_pinned) throw new Error('永久固定邮箱无需续期')
+    const nowMs = Date.now()
+    const curMs = new Date(mb.expires_at).getTime()
+    const baseMs = Number.isFinite(curMs) && curMs > nowMs ? curMs : nowMs
+    mb.expires_at = new Date(baseMs + minutes * min).toISOString()
     return { ...mb }
   },
 

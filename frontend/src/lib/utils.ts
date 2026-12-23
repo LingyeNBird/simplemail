@@ -79,14 +79,35 @@ export function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-export function getRemainingInfo(expiresAt?: string | null) {
+export function getRemainingInfo(expiresAt?: string | null, createdAt?: string | null) {
   if (!expiresAt) {
-    return { expired: false, label: '永不过期', minutesLeft: Infinity, urgent: false, warning: false }
+    return { expired: false, label: '永不过期', minutesLeft: Infinity, urgent: false, warning: false, progress: 100 }
   }
-  const diffMs = new Date(expiresAt).getTime() - Date.now()
+  const nowMs = Date.now()
+  const expiresMs = new Date(expiresAt).getTime()
+  const diffMs = expiresMs - nowMs
   if (diffMs <= 0) {
-    return { expired: true, label: '已过期', minutesLeft: 0, urgent: true, warning: false }
+    return { expired: true, label: '已过期', minutesLeft: 0, urgent: true, warning: false, progress: 0 }
   }
+
+  const createdMs = createdAt ? new Date(createdAt).getTime() : NaN
+  const createdSpan = Number.isFinite(createdMs) ? expiresMs - createdMs : 0
+  const defaultRefMs =
+    diffMs <= 30 * 60_000
+      ? 30 * 60_000
+      : diffMs <= 60 * 60_000
+        ? 60 * 60_000
+        : diffMs <= 180 * 60_000
+          ? 180 * 60_000
+          : diffMs <= 360 * 60_000
+            ? 360 * 60_000
+            : Math.max(diffMs, 24 * 60 * 60_000)
+  const refMs =
+    createdSpan > 0 && createdSpan <= defaultRefMs * 1.5
+      ? Math.max(createdSpan, diffMs)
+      : defaultRefMs
+  const progress = Math.max(4, Math.min(100, Math.round((diffMs / refMs) * 100)))
+
   const mins = Math.ceil(diffMs / 60000)
   if (mins < 60) {
     return {
@@ -95,6 +116,7 @@ export function getRemainingInfo(expiresAt?: string | null) {
       minutesLeft: mins,
       urgent: mins <= 5,
       warning: mins > 5 && mins <= 15,
+      progress,
     }
   }
   const hrs = Math.floor(mins / 60)
@@ -105,6 +127,7 @@ export function getRemainingInfo(expiresAt?: string | null) {
     minutesLeft: mins,
     urgent: false,
     warning: false,
+    progress,
   }
 }
 

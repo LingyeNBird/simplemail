@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"tempmail/middleware"
 	"tempmail/model"
@@ -226,7 +225,7 @@ func (h *MailboxHandler) Delete(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "mailbox deleted"})
 }
 
-// PUT /api/mailboxes/:id/renew - 续期已过期邮箱
+// PUT /api/mailboxes/:id/renew - 续期邮箱（支持未过期延长与已过期恢复）
 func (h *MailboxHandler) Renew(c *gin.Context) {
 	account := middleware.GetAccount(c)
 	keyMeta := middleware.GetAPIKeyMeta(c)
@@ -242,7 +241,7 @@ func (h *MailboxHandler) Renew(c *gin.Context) {
 		return
 	}
 	if req.Minutes <= 0 || req.Minutes > 24*60 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "minutes must be between 1 and 1440"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "续期时长须在 1 至 1440 分钟之间"})
 		return
 	}
 
@@ -250,8 +249,8 @@ func (h *MailboxHandler) Renew(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if mailbox.ExpiresAt.After(time.Now().UTC()) {
-		c.JSON(http.StatusConflict, gin.H{"error": "mailbox is not expired yet"})
+	if mailbox.IsPinned {
+		c.JSON(http.StatusConflict, gin.H{"error": "永久固定邮箱无需续期"})
 		return
 	}
 
