@@ -34,11 +34,26 @@ func (h *SettingHandler) GetPublic(c *gin.Context) {
 	siteTitle, _ := h.store.GetSetting(c.Request.Context(), "site_title")
 	smtpIP, _ := h.store.GetSetting(c.Request.Context(), "smtp_server_ip")
 	announce, _ := h.store.GetSetting(c.Request.Context(), "announcement")
+	blockRemote, err := h.store.GetSetting(c.Request.Context(), "privacy_block_remote_images")
+	if err != nil || blockRemote == "" {
+		blockRemote = "true"
+	}
+	stripParams, err := h.store.GetSetting(c.Request.Context(), "privacy_strip_tracking_params")
+	if err != nil || stripParams == "" {
+		stripParams = "true"
+	}
+	strictSandbox, err := h.store.GetSetting(c.Request.Context(), "privacy_strict_sandbox")
+	if err != nil || strictSandbox == "" {
+		strictSandbox = "true"
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"registration_open": regOpen == "true",
-		"site_title":        siteTitle,
-		"smtp_server_ip":    smtpIP,
-		"announcement":      announce,
+		"registration_open":             regOpen == "true",
+		"site_title":                    siteTitle,
+		"smtp_server_ip":                smtpIP,
+		"announcement":                  announce,
+		"privacy_block_remote_images":   blockRemote == "true",
+		"privacy_strip_tracking_params": stripParams == "true",
+		"privacy_strict_sandbox":        strictSandbox == "true",
 	})
 }
 
@@ -61,15 +76,19 @@ func (h *SettingHandler) AdminUpdate(c *gin.Context) {
 	}
 
 	allowed := map[string]bool{
-		"registration_open":      true,
-		"rate_limit_enabled":     true,
-		"max_mailboxes_per_user": true,
-		"smtp_server_ip":         true,
-		"site_title":             true,
-		"announcement":           true,
-		"default_domain":         true,
-		"mailbox_ttl_minutes":    true,
-		"cf_api_token":           true,
+		"registration_open":             true,
+		"rate_limit_enabled":            true,
+		"max_mailboxes_per_user":        true,
+		"smtp_server_ip":                true,
+		"site_title":                    true,
+		"announcement":                  true,
+		"default_domain":                true,
+		"mailbox_ttl_minutes":           true,
+		"cf_api_token":                  true,
+		"retained_domain_patterns":      true,
+		"privacy_block_remote_images":   true,
+		"privacy_strip_tracking_params": true,
+		"privacy_strict_sandbox":        true,
 	}
 
 	envUpdates := make(map[string]string)

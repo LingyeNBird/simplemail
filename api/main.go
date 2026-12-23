@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -98,11 +100,14 @@ func main() {
 		api.GET("/mailboxes", mailboxH.List)
 		api.DELETE("/mailboxes/:id", mailboxH.Delete)
 		api.PUT("/mailboxes/:id/renew", mailboxH.Renew)
+		api.PUT("/mailboxes/:id/remark", mailboxH.UpdateRemark)
+		api.PUT("/mailboxes/:id/pin", mailboxH.Pin)
 
 		// 邮件管理
 		api.GET("/mailboxes/:id/emails", emailH.List)
 		api.GET("/mailboxes/:id/emails/:email_id", emailH.Get)
 		api.DELETE("/mailboxes/:id/emails/:email_id", emailH.Delete)
+		api.PUT("/mailboxes/:id/emails/:email_id/star", emailH.ToggleStar)
 		// 管理员路由
 		admin := api.Group("/admin")
 		admin.Use(middleware.AdminOnly())
@@ -151,6 +156,39 @@ func main() {
 				return
 			}
 			c.JSON(http.StatusOK, gin.H{"domains": domains})
+		})
+
+		// 返回写入 Postfix virtual_domains 的条目（hash 精确白名单 + regexp 留存补充规则）
+		internal.GET("/virtual-domains", func(c *gin.Context) {
+			domains, err := db.ListDomains(c.Request.Context())
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+
+			activeDomains := make([]string, 0, len(domains))
+			for _, d := range domains {
+				if d.IsActive {
+					activeDomains = append(activeDomains, d.Domain)
+				}
+			}
+
+			patternsJSON, err := db.GetSetting(c.Request.Context(), "retained_domain_patterns")
+			if err != nil || strings.TrimSpace(patternsJSON) == "" {
+				patternsJSON = "[]"
+			}
+			var patterns []string
+			if err := json.Unmarshal([]byte(patternsJSON), &patterns); err != nil {
+				log.Printf("[virtual-domains] invalid retained_domain_patterns JSON: %v", err)
+				patterns = nil
+			}
+
+			regexpLines := buildRetainedRegexpLines(patterns)
+
+			c.JSON(http.StatusOK, gin.H{
+				"hash_domains": activeDomains,
+				"regexp_lines": regexpLines,
+			})
 		})
 
 		internal.POST("/deliver", func(c *gin.Context) {
@@ -329,4 +367,44 @@ func main() {
 		log.Fatalf("Server forced to shutdown: %v", err)
 	}
 	log.Println("Server exited")
+}
+
+func buildRetainedRegexpLines(patterns []string) []string {
+	if len(patterns) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if p == "" {
+			continue
+		}
+		var re string
+		switch {
+		case p == "*":
+			re = `/.+/`
+		case strings.HasPrefix(p, "*."):
+			suffix := regexpEscape(strings.TrimPrefix(p, "*."))
+			if suffix == "" {
+				continue
+			}
+			re = `/(^|\.)` + suffix + `$/`
+		default:
+			re = `/^` + regexpEscape(p) + `$/`
+		}
+		lines = append(lines, re+" OK")
+	}
+	return lines
+}
+
+func regexpEscape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '.', '+', '*', '?', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

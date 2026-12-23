@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"tempmail/middleware"
+	"tempmail/model"
 	"tempmail/store"
 
 	"github.com/gin-gonic/gin"
@@ -112,4 +113,39 @@ func (h *EmailHandler) Delete(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "email deleted"})
+}
+
+// PUT /api/mailboxes/:id/emails/:email_id/star - 收藏 / 取消收藏邮件
+func (h *EmailHandler) ToggleStar(c *gin.Context) {
+	account := middleware.GetAccount(c)
+	mailboxID, err := parseUUID(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mailbox id"})
+		return
+	}
+
+	if _, err := h.store.GetMailbox(c.Request.Context(), mailboxID, account.ID); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "mailbox not found"})
+		return
+	}
+
+	emailID, err := parseUUID(c.Param("email_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid email id"})
+		return
+	}
+
+	var req model.ToggleEmailStarReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid star payload"})
+		return
+	}
+
+	updated, err := h.store.ToggleEmailStar(c.Request.Context(), emailID, mailboxID, req.Starred)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "email not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"email": updated})
 }

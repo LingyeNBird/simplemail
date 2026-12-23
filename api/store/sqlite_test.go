@@ -218,3 +218,50 @@ func TestRetainedMailCRUD(t *testing.T) {
 		t.Fatalf("len(list) after delete = %d, want 0", len(list))
 	}
 }
+
+func TestMailboxRemarkAndEmailStar(t *testing.T) {
+	s, cleanup := newTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	acct, err := s.CreateAccount(ctx, "remark_user")
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	dom, err := s.AddDomain(ctx, "remark.example.com", "mail.remark.example.com")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+
+	mb, err := s.CreateMailbox(ctx, acct.ID, "demo", dom.ID, "demo@remark.example.com", 30, "初始备注")
+	if err != nil {
+		t.Fatalf("CreateMailbox: %v", err)
+	}
+	if mb.Remark != "初始备注" {
+		t.Fatalf("remark = %q, want %q", mb.Remark, "初始备注")
+	}
+
+	updated, err := s.UpdateMailboxRemark(ctx, mb.ID, acct.ID, "Stripe 支付测试")
+	if err != nil {
+		t.Fatalf("UpdateMailboxRemark: %v", err)
+	}
+	if updated.Remark != "Stripe 支付测试" {
+		t.Fatalf("updated remark = %q, want %q", updated.Remark, "Stripe 支付测试")
+	}
+
+	em, err := s.InsertEmail(ctx, mb.ID, "noreply@stripe.com", "Verify", "code 123456", "", "raw")
+	if err != nil {
+		t.Fatalf("InsertEmail: %v", err)
+	}
+	starred, err := s.ToggleEmailStar(ctx, em.ID, mb.ID, true)
+	if err != nil {
+		t.Fatalf("ToggleEmailStar(true): %v", err)
+	}
+	if !starred.IsStarred {
+		t.Fatalf("is_starred = false, want true")
+	}
+	list, _, err := s.ListEmails(ctx, mb.ID, 1, 20)
+	if err != nil || len(list) != 1 || !list[0].IsStarred {
+		t.Fatalf("ListEmails is_starred mismatch: %+v, err=%v", list, err)
+	}
+}

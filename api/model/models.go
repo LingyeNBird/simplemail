@@ -43,8 +43,10 @@ type Mailbox struct {
 	Address     string    `json:"address"`
 	DomainID    int       `json:"domain_id"`
 	FullAddress string    `json:"full_address"`
+	Remark      string    `json:"remark"`
 	CreatedAt   time.Time `json:"created_at"`
 	ExpiresAt   time.Time `json:"expires_at"`
+	IsPinned    bool      `json:"is_pinned"`
 }
 
 type Email struct {
@@ -56,6 +58,7 @@ type Email struct {
 	BodyHTML   string    `json:"body_html"`
 	RawMessage string    `json:"raw_message,omitempty"`
 	SizeBytes  int       `json:"size_bytes"`
+	IsStarred  bool      `json:"is_starred"`
 	ReceivedAt time.Time `json:"received_at"`
 }
 
@@ -104,6 +107,18 @@ type RenewMailboxResp struct {
 	Mailbox Mailbox `json:"mailbox"`
 }
 
+type UpdateMailboxRemarkReq struct {
+	Remark string `json:"remark"`
+}
+
+type UpdateMailboxRemarkResp struct {
+	Mailbox Mailbox `json:"mailbox"`
+}
+
+type ToggleEmailStarReq struct {
+	Starred bool `json:"starred"`
+}
+
 type ListResp[T any] struct {
 	Data  []T `json:"data"`
 	Total int `json:"total"`
@@ -116,6 +131,7 @@ type EmailSummary struct {
 	Sender     string    `json:"sender"`
 	Subject    string    `json:"subject"`
 	SizeBytes  int       `json:"size_bytes"`
+	IsStarred  bool      `json:"is_starred"`
 	ReceivedAt time.Time `json:"received_at"`
 }
 

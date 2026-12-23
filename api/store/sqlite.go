@@ -53,8 +53,10 @@ CREATE TABLE IF NOT EXISTS mailboxes (
     address      TEXT NOT NULL,
     domain_id    INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE,
     full_address TEXT NOT NULL UNIQUE,
+    remark       TEXT NOT NULL DEFAULT '',
     created_at   DATETIME NOT NULL DEFAULT (datetime('now')),
-    expires_at   DATETIME NOT NULL DEFAULT (datetime('now', '+30 minutes'))
+    expires_at   DATETIME NOT NULL DEFAULT (datetime('now', '+30 minutes')),
+    is_pinned    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_mailboxes_account_id ON mailboxes (account_id);
 CREATE INDEX IF NOT EXISTS idx_mailboxes_expires_at ON mailboxes (expires_at);
@@ -68,6 +70,7 @@ CREATE TABLE IF NOT EXISTS emails (
     body_html    TEXT NOT NULL DEFAULT '',
     raw_message  TEXT NOT NULL DEFAULT '',
     size_bytes   INTEGER NOT NULL DEFAULT 0,
+    is_starred   INTEGER NOT NULL DEFAULT 0,
     received_at  DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_emails_mailbox_received ON emails (mailbox_id, received_at DESC);
@@ -96,11 +99,18 @@ INSERT OR IGNORE INTO app_settings (key, value) VALUES ('registration_open', 'tr
 INSERT OR IGNORE INTO app_settings (key, value) VALUES ('smtp_server_ip', '');
 INSERT OR IGNORE INTO app_settings (key, value) VALUES ('smtp_hostname', '');
 INSERT OR IGNORE INTO app_settings (key, value) VALUES ('mailbox_ttl_minutes', '30');
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('retained_domain_patterns', '[]');
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('privacy_block_remote_images', 'true');
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('privacy_strip_tracking_params', 'true');
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('privacy_strict_sandbox', 'true');
 `
 
-var migrateSQL = `
-ALTER TABLE domains ADD COLUMN hostname TEXT NOT NULL DEFAULT '';
-`
+var migrations = []string{
+	`ALTER TABLE domains ADD COLUMN hostname TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE mailboxes ADD COLUMN remark TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE mailboxes ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE emails ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;`,
+}
 
 func New(ctx context.Context, dbPath string) (*Store, error) {
 	if dbPath == "" {
@@ -134,8 +144,10 @@ func New(ctx context.Context, dbPath string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, initSQL); err != nil {
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
-	// Migrate: add hostname column to domains (safe to run repeatedly)
-	db.ExecContext(ctx, migrateSQL)
+	// Run idempotent column migrations on existing DBs
+	for _, m := range migrations {
+		db.ExecContext(ctx, m)
+	}
 
 	// Migrate: backfill hostname from old smtp_hostname setting
 	var oldHostname string
@@ -434,18 +446,19 @@ func (s *Store) GetStats(ctx context.Context) (*model.Stats, error) {
 
 // ==================== Mailbox ====================
 
-func (s *Store) CreateMailbox(ctx context.Context, accountID uuid.UUID, address string, domainID int, fullAddress string, ttlMinutes int) (*model.Mailbox, error) {
+func (s *Store) CreateMailbox(ctx context.Context, accountID uuid.UUID, address string, domainID int, fullAddress string, ttlMinutes int, remark string) (*model.Mailbox, error) {
 	if ttlMinutes <= 0 {
 		ttlMinutes = 30
 	}
 	id := uuid.New()
 	expiresAt := time.Now().UTC().Add(time.Duration(ttlMinutes) * time.Minute)
 	now := time.Now().UTC()
+	remark = strings.TrimSpace(remark)
 
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO mailboxes (id, account_id, address, domain_id, full_address, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		id.String(), accountID.String(), address, domainID, fullAddress, expiresAt.UTC().Format(time.RFC3339),
+		`INSERT INTO mailboxes (id, account_id, address, domain_id, full_address, remark, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id.String(), accountID.String(), address, domainID, fullAddress, remark, expiresAt.UTC().Format(time.RFC3339),
 	)
 	if err != nil {
 		return nil, err
@@ -453,7 +466,7 @@ func (s *Store) CreateMailbox(ctx context.Context, accountID uuid.UUID, address 
 
 	return &model.Mailbox{
 		ID: id, AccountID: accountID, Address: address, DomainID: domainID,
-		FullAddress: fullAddress, CreatedAt: now, ExpiresAt: expiresAt,
+		FullAddress: fullAddress, Remark: remark, CreatedAt: now, ExpiresAt: expiresAt, IsPinned: false,
 	}, nil
 }
 
@@ -465,9 +478,9 @@ func (s *Store) ListMailboxes(ctx context.Context, accountID uuid.UUID, page, si
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, account_id, address, domain_id, full_address, created_at, expires_at
+		`SELECT id, account_id, address, domain_id, full_address, remark, created_at, expires_at, is_pinned
 		 FROM mailboxes WHERE account_id = ?
-		 ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		 ORDER BY is_pinned DESC, created_at DESC LIMIT ? OFFSET ?`,
 		accountID.String(), size, (page-1)*size,
 	)
 	if err != nil {
@@ -479,13 +492,15 @@ func (s *Store) ListMailboxes(ctx context.Context, accountID uuid.UUID, page, si
 	for rows.Next() {
 		var m model.Mailbox
 		var id, acctID, createdAt, expiresAt string
-		if err := rows.Scan(&id, &acctID, &m.Address, &m.DomainID, &m.FullAddress, &createdAt, &expiresAt); err != nil {
+		var isPinned int
+		if err := rows.Scan(&id, &acctID, &m.Address, &m.DomainID, &m.FullAddress, &m.Remark, &createdAt, &expiresAt, &isPinned); err != nil {
 			return nil, 0, err
 		}
 		m.ID = parseUUID(id)
 		m.AccountID = parseUUID(acctID)
 		m.CreatedAt = parseTime(createdAt)
 		m.ExpiresAt = parseTime(expiresAt)
+		m.IsPinned = isPinned != 0
 		mailboxes = append(mailboxes, m)
 	}
 	return mailboxes, total, rows.Err()
@@ -494,11 +509,12 @@ func (s *Store) ListMailboxes(ctx context.Context, accountID uuid.UUID, page, si
 func (s *Store) GetMailbox(ctx context.Context, mailboxID uuid.UUID, accountID uuid.UUID) (*model.Mailbox, error) {
 	var m model.Mailbox
 	var id, acctID, createdAt, expiresAt string
+	var isPinned int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, account_id, address, domain_id, full_address, created_at, expires_at
+		`SELECT id, account_id, address, domain_id, full_address, remark, created_at, expires_at, is_pinned
 		 FROM mailboxes WHERE id = ? AND account_id = ?`,
 		mailboxID.String(), accountID.String(),
-	).Scan(&id, &acctID, &m.Address, &m.DomainID, &m.FullAddress, &createdAt, &expiresAt)
+	).Scan(&id, &acctID, &m.Address, &m.DomainID, &m.FullAddress, &m.Remark, &createdAt, &expiresAt, &isPinned)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +522,24 @@ func (s *Store) GetMailbox(ctx context.Context, mailboxID uuid.UUID, accountID u
 	m.AccountID = parseUUID(acctID)
 	m.CreatedAt = parseTime(createdAt)
 	m.ExpiresAt = parseTime(expiresAt)
+	m.IsPinned = isPinned != 0
 	return &m, nil
+}
+
+func (s *Store) UpdateMailboxRemark(ctx context.Context, mailboxID uuid.UUID, accountID uuid.UUID, remark string) (*model.Mailbox, error) {
+	remark = strings.TrimSpace(remark)
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE mailboxes SET remark = ? WHERE id = ? AND account_id = ?`,
+		remark, mailboxID.String(), accountID.String(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return s.GetMailbox(ctx, mailboxID, accountID)
 }
 
 func (s *Store) DeleteMailbox(ctx context.Context, mailboxID uuid.UUID, accountID uuid.UUID) error {
@@ -547,11 +580,12 @@ func (s *Store) RenewMailbox(ctx context.Context, mailboxID uuid.UUID, accountID
 func (s *Store) GetMailboxByFullAddress(ctx context.Context, fullAddress string) (*model.Mailbox, error) {
 	var m model.Mailbox
 	var id, acctID, createdAt, expiresAt string
+	var isPinned int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, account_id, address, domain_id, full_address, created_at, expires_at
+		`SELECT id, account_id, address, domain_id, full_address, remark, created_at, expires_at, is_pinned
 		 FROM mailboxes WHERE full_address = ?`,
 		strings.ToLower(fullAddress),
-	).Scan(&id, &acctID, &m.Address, &m.DomainID, &m.FullAddress, &createdAt, &expiresAt)
+	).Scan(&id, &acctID, &m.Address, &m.DomainID, &m.FullAddress, &m.Remark, &createdAt, &expiresAt, &isPinned)
 	if err != nil {
 		return nil, err
 	}
@@ -559,11 +593,43 @@ func (s *Store) GetMailboxByFullAddress(ctx context.Context, fullAddress string)
 	m.AccountID = parseUUID(acctID)
 	m.CreatedAt = parseTime(createdAt)
 	m.ExpiresAt = parseTime(expiresAt)
+	m.IsPinned = isPinned != 0
 	return &m, nil
 }
 
+// SetMailboxPinned 切换邮箱的永久标记。
+// pinned=true：设置 is_pinned=1，永不过期
+// pinned=false：设置 is_pinned=0 并将 expires_at 重置为 now+ttlMinutes（重新计时）
+func (s *Store) SetMailboxPinned(ctx context.Context, mailboxID uuid.UUID, accountID uuid.UUID, pinned bool, ttlMinutes int) (*model.Mailbox, error) {
+	if ttlMinutes <= 0 {
+		ttlMinutes = 30
+	}
+	var result sql.Result
+	var err error
+	if pinned {
+		result, err = s.db.ExecContext(ctx,
+			`UPDATE mailboxes SET is_pinned = 1 WHERE id = ? AND account_id = ?`,
+			mailboxID.String(), accountID.String(),
+		)
+	} else {
+		expiresAt := time.Now().UTC().Add(time.Duration(ttlMinutes) * time.Minute)
+		result, err = s.db.ExecContext(ctx,
+			`UPDATE mailboxes SET is_pinned = 0, expires_at = ? WHERE id = ? AND account_id = ?`,
+			expiresAt.Format(time.RFC3339), mailboxID.String(), accountID.String(),
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return s.GetMailbox(ctx, mailboxID, accountID)
+}
+
 func (s *Store) DeleteExpiredMailboxes(ctx context.Context) (int64, error) {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM mailboxes WHERE expires_at < datetime('now')`)
+	result, err := s.db.ExecContext(ctx,
+		`DELETE FROM mailboxes WHERE expires_at < datetime('now') AND is_pinned = 0`)
 	if err != nil {
 		return 0, err
 	}
@@ -624,7 +690,7 @@ func (s *Store) ListEmails(ctx context.Context, mailboxID uuid.UUID, page, size 
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, sender, subject, size_bytes, received_at
+		`SELECT id, sender, subject, size_bytes, is_starred, received_at
 		 FROM emails WHERE mailbox_id = ?
 		 ORDER BY received_at DESC LIMIT ? OFFSET ?`,
 		mailboxID.String(), size, (page-1)*size,
@@ -638,10 +704,12 @@ func (s *Store) ListEmails(ctx context.Context, mailboxID uuid.UUID, page, size 
 	for rows.Next() {
 		var e model.EmailSummary
 		var id, receivedAt string
-		if err := rows.Scan(&id, &e.Sender, &e.Subject, &e.SizeBytes, &receivedAt); err != nil {
+		var isStarred int
+		if err := rows.Scan(&id, &e.Sender, &e.Subject, &e.SizeBytes, &isStarred, &receivedAt); err != nil {
 			return nil, 0, err
 		}
 		e.ID = parseUUID(id)
+		e.IsStarred = isStarred == 1
 		e.ReceivedAt = parseTime(receivedAt)
 		emails = append(emails, e)
 	}
@@ -651,18 +719,35 @@ func (s *Store) ListEmails(ctx context.Context, mailboxID uuid.UUID, page, size 
 func (s *Store) GetEmail(ctx context.Context, emailID uuid.UUID, mailboxID uuid.UUID) (*model.Email, error) {
 	var e model.Email
 	var id, mboxID, receivedAt string
+	var isStarred int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, mailbox_id, sender, subject, body_text, body_html, raw_message, size_bytes, received_at
+		`SELECT id, mailbox_id, sender, subject, body_text, body_html, raw_message, size_bytes, is_starred, received_at
 		 FROM emails WHERE id = ? AND mailbox_id = ?`,
 		emailID.String(), mailboxID.String(),
-	).Scan(&id, &mboxID, &e.Sender, &e.Subject, &e.BodyText, &e.BodyHTML, &e.RawMessage, &e.SizeBytes, &receivedAt)
+	).Scan(&id, &mboxID, &e.Sender, &e.Subject, &e.BodyText, &e.BodyHTML, &e.RawMessage, &e.SizeBytes, &isStarred, &receivedAt)
 	if err != nil {
 		return nil, err
 	}
 	e.ID = parseUUID(id)
 	e.MailboxID = parseUUID(mboxID)
+	e.IsStarred = isStarred == 1
 	e.ReceivedAt = parseTime(receivedAt)
 	return &e, nil
+}
+
+func (s *Store) ToggleEmailStar(ctx context.Context, emailID uuid.UUID, mailboxID uuid.UUID, starred bool) (*model.Email, error) {
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE emails SET is_starred = ? WHERE id = ? AND mailbox_id = ?`,
+		boolToInt(starred), emailID.String(), mailboxID.String(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return s.GetEmail(ctx, emailID, mailboxID)
 }
 
 func (s *Store) DeleteEmail(ctx context.Context, emailID uuid.UUID, mailboxID uuid.UUID) error {
